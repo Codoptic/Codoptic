@@ -161,6 +161,8 @@ export interface CodeAgentContext {
   /** The loop journal this run keeps. A helper has its own, so it does not load or hold the parent conversation's journal. Unset: the session id. */
   journalId?: string;
   autonomy: AutonomyLevel;
+  /** The person's own messages in this conversation. A wait may read an address these name (wakes/ciWatch.ts). Set by the loop before each turn's tools run. */
+  namedAddressTexts?: string[];
   emit: (event: AgentSSEEvent) => void | Promise<void>;
   emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>;
   /** Original → latest content per touched path; powers the final cumulative diff. */

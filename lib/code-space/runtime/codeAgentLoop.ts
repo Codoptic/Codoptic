@@ -72,6 +72,7 @@ import { journalDigest, loopHoldNote } from './loopJournal/journal';
 import { isWithdrawn } from './loopJournal/withdrawal';
 import { changeJournal, loadJournal } from './loopJournal/store';
 import { carryPersonMessages } from './personMessageLog';
+import { personNamedTexts } from './wakes/ciWatch';
 import { reloadNestedRules } from './instructionLoader';
 import { callIdentity, duplicateToolCallIds } from './toolCallIdentity';
 import { unifiedDiff } from '@/lib/code-space/lineDiff';
@@ -1522,6 +1523,7 @@ export class CodeAgentLoop {
       // A tool call cut off at the output limit is not run (executeToolCalls says so); the retry gets more room.
       if (turn.stopReason === 'max_tokens' && this.escalateOutput(opts)) await ctx.emitRuntime('model.output_escalated', { maxTokens: this.escalatedOutput });
       if (ctx.changeJudge && this.stillFirstMessage(ctx)) ctx.changeJudge.begin();
+      ctx.namedAddressTexts = personNamedTexts(this.messages);
       const completion = await this.executeToolCalls(turn, ctx, opts);
       if (completion) return completion;
       if (!ctx.isSubagent) await ctx.checkAhead?.look();

@@ -17,7 +17,7 @@ import { continueSession, latestContinuation } from '../sessionContinuation';
 import { enqueueSteer } from '../steerQueue';
 import { recipeBlock } from '../loopJournal/recipe';
 import { restoreMonitors, tellPersonLost } from './monitors';
-import { ciGapMs, NO_CHECKS_LIMIT_MS, readAddress, readChecks, type WatchLook } from './ciWatch';
+import { CONFIRM_MS, ciGapMs, NO_CHECKS_LIMIT_MS, readAddress, readChecks, type WatchLook } from './ciWatch';
 import { listWakes, loadWake, saveWake, takeUnstarted, takeWake, wakeStarted, type Wake } from './store';
 
 /** What woke it. `asked`: the person pressed Wake now. */
@@ -65,9 +65,6 @@ export interface WakeDeps {
   tellUnwatched?: (wake: Wake, message: string) => Promise<void>;
 }
 
-/** What a check or address wait found, kept until its wake message is written. Keyed by conversation and wait. */
-const found = processShared('wakes.found', () => new Map<string, { outcome: WatchLook['outcome']; facts: string }>());
-const foundKey = (wake: Wake) => `${wake.sessionId}:${wake.armedAt}`;
 
 const defaultDeps: WakeDeps = {
   now: () => Date.now(),
@@ -169,9 +166,10 @@ function listen(wake: Wake, deps: WakeDeps): void {
 const runsIn = (ids: string): string[] => ids.split(',').map((id) => id.trim()).filter(Boolean);
 
 /**
- * Looks at a wait's checks or address: at once, then after a gap that doubles while nothing changes (ten minutes at most). A
- * pass or a failure wakes it; no check starting within fifteen minutes wakes it too. Gh signed out or missing is told once, and
- * the wait keeps looking. Timers follow the wall clock, so a sleeping Mac or a restart does not lose the wait.
+ * Looks at a wait's checks or address: at once, then after a gap that doubles while nothing changes (at most 2 minutes in the first
+ * hour, ten minutes after). A check pass counts only when a second look 30 seconds later agrees on the same number of checks. A
+ * failure, or a pass that is confirmed, is kept on the wait and wakes it. No check starting within fifteen minutes wakes it too.
+ * Gh signed out or missing is told once, and the wait keeps looking. Timers follow the wall clock, so sleep and restart keep it.
  */
 function watchLater(wake: Wake, deps: WakeDeps, fire: (cause: WakeCause) => void, stop: Array<() => void>): void {
   const read = deps.watch ?? defaultDeps.watch!;
@@ -179,22 +177,33 @@ function watchLater(wake: Wake, deps: WakeDeps, fire: (cause: WakeCause) => void
   let cancel: (() => void) | undefined;
   let stopped = false;
   let told = false;
+  // The pass that waits for its second look: set once a pass is seen, cleared by anything else.
+  let confirming: { runCount: number | undefined } | undefined;
   stop.push(() => { stopped = true; cancel?.(); });
+  // The result is written on the wait before the wake: a busy or lost start then tells the same result when it is tried again.
+  const settle = async (outcome: 'passed' | 'failed' | 'no_checks', facts: string): Promise<void> => {
+    const current = await loadWake(wake.sessionId);
+    if (stopped || !current || current.armedAt !== wake.armedAt) return;
+    await saveWake({ ...current, result: { outcome, facts } });
+    fire(cause);
+  };
+  const later = (ms: number, looks: number) => { cancel = afterLong(ms, () => void look(looks), deps.now); };
   const look = async (looks: number): Promise<void> => {
     if (stopped) return;
     const result = await read(wake).catch((): WatchLook => ({ outcome: 'pending', facts: '' }));
     if (stopped) return;
-    if (result.outcome === 'passed' || result.outcome === 'failed') {
-      found.set(foundKey(wake), { outcome: result.outcome, facts: result.facts });
-      return fire(cause);
+    if (result.outcome === 'failed') return settle('failed', result.facts);
+    if (result.outcome === 'passed' && wake.address) return settle('passed', result.facts);
+    if (result.outcome === 'passed') {
+      if (confirming && confirming.runCount === result.runCount) return settle('passed', result.facts);
+      confirming = { runCount: result.runCount };
+      return later(CONFIRM_MS, looks + 1);
     }
-    let wait = ciGapMs(looks);
+    confirming = undefined;
+    let wait = ciGapMs(looks, deps.now() - wake.armedAt);
     if (result.outcome === 'no_checks') {
       const limit = wake.armedAt + NO_CHECKS_LIMIT_MS - deps.now();
-      if (limit <= 0) {
-        found.set(foundKey(wake), { outcome: 'no_checks', facts: '' });
-        return fire(cause);
-      }
+      if (limit <= 0) return settle('no_checks', '');
       wait = Math.min(wait, limit);
     }
     if (result.outcome === 'unavailable' && !told) {
@@ -202,7 +211,7 @@ function watchLater(wake: Wake, deps: WakeDeps, fire: (cause: WakeCause) => void
       await deps.tellUnwatched?.(wake, result.message ?? 'Codoptic cannot read the checks.').catch(() => undefined);
     }
     if (stopped) return;
-    cancel = afterLong(wait, () => void look(looks + 1), deps.now);
+    later(wait, looks + 1);
   };
   void look(0);
 }
@@ -215,8 +224,8 @@ async function messageFor(wake: Wake, cause: WakeCause, now: number): Promise<{ 
   if (cause === 'time' && !wake.jobId && !wake.path && !wake.forRunId && !wake.ci && !wake.address) notice = `Nothing new after ${waited}: ${wake.reason}`;
   if (cause === 'time') lines.push(wake.jobId || wake.path || wake.forRunId || wake.ci || wake.address ? `The time you allowed (${waited}) is up, and what you waited for has not happened.` : `${waited} have passed.`);
   if (cause === 'ci' || cause === 'address') {
-    const seen = found.get(foundKey(wake));
-    found.delete(foundKey(wake));
+    // Read from the wait itself, so a busy start that is tried again still says what was found.
+    const seen = wake.result;
     const outcome = seen?.outcome ?? 'pending';
     if (wake.ci) {
       const ref = wake.ci.ref;
