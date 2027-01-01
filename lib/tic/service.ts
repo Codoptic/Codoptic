@@ -29,7 +29,7 @@ import { isAgentRun } from './agents/scope';
 import { connectServerTools } from './tools/connectServer';
 import { findServerTools } from './tools/findServer';
 import { listConnections, type ConnectionView } from './connectors/connections';
-import { briefFacts, type BriefFacts, briefPreferences, listRoutines, readRoutineHistory, RETRY_WAIT, routineTools, setBriefPreference, setStreakAlert, startTicScheduler, syncBuiltInRoutines, FAILURE_LIMIT, type RunRoutine } from './routines';
+import { briefFacts, type BriefFacts, briefPreferences, listRoutines, ON_TIME_MS, readRoutineHistory, RETRY_WAIT, routineTools, setBriefPreference, setRoutineHooks, setStreakAlert, startTicScheduler, syncBuiltInRoutines, FAILURE_LIMIT, type RunRoutine } from './routines';
 import { runResearch } from './research';
 import { createResearchKit } from './tools/research';
 import { rateReply, type RateResult } from './feedback';
@@ -65,7 +65,9 @@ import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './w
 import { watchingView, type WatchingView } from './watching';
 import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandOut, type ReplyTo, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
 import type { WatchNotice } from './watches';
-import { pushToPhones } from '@/lib/remote/push';
+import { pushToPhones, type AlertKind } from '@/lib/remote/push';
+import { holdForMorning, sendMorning } from './morning';
+import { setOutageAlert, type OutageChannel } from './channels/outage';
 import { readRemote } from '@/lib/remote/store';
 import { localDay, usageReport, usageTokensByTag } from '@/lib/analytics/ledger';
 import { exportFileName, exportMarkdown } from './exportMarkdown';
@@ -167,7 +169,7 @@ async function deps(ticId: string): Promise<TicDeps> {
     quietModel: modelFor(settings),
     handoff: handoffFor(ticId, [ticId]),
     onWaiting: (id, approval) => {
-      void notify(id, 'Waiting for your yes', approval.preview, 'approval');
+      void notify(id, 'Waiting for your yes', approval.preview, 'approval', { approvalId: approval.id });
       scheduleLapse(id, approval.expiresAt);
     },
     onLapsed: pushLapsed,
@@ -196,12 +198,24 @@ export function inQuietHours(span: TicSettings['quiet'], now = new Date()): bool
   return from <= to ? minute >= from && minute < to : minute >= from || minute < to;
 }
 
-/** A line to the person's paired phones. The words stay short: the detail is read in the app. Quiet hours hold all but reminders. */
-export async function notify(ticId: string, title: string, body: string, notice: Notice = 'routine'): Promise<void> {
+/** Extra facts about one line: its approval (its own tag, and checked again in the morning), or a channel that stopped. */
+export interface NotifyExtra { approvalId?: string; channel?: OutageChannel; alertKind?: AlertKind; /** Kept for the morning in quiet hours (a missed slot). */ hold?: boolean }
+
+/**
+ * A line to the person's paired phones. The words stay short: the detail is read in the app. Quiet hours hold all but reminders.
+ * What is held for approvals and broken channels waits for the morning (morning.ts), as one message. Other lines are dropped in quiet hours, as before.
+ */
+export async function notify(ticId: string, title: string, body: string, notice: Notice = 'routine', extra: NotifyExtra = {}): Promise<void> {
   const settings = await readSettings(ticId).catch(() => null);
   if (!settings || !allowedBy(settings, notice)) return;
-  if (notice !== 'reminder' && inQuietHours(settings.quiet)) return;
-  await pushToPhones({ title, body: body.slice(0, 160), path: '/phone?tab=tic', tag: `tic-${ticId}` }).catch(() => 0);
+  if (notice !== 'reminder' && inQuietHours(settings.quiet)) {
+    if (notice === 'approval' || extra.channel || extra.hold) await holdForMorning(ticId, { title, body: body.slice(0, 160), ...(extra.approvalId ? { approvalId: extra.approvalId } : {}), ...(extra.channel ? { channel: extra.channel } : {}), ...(extra.alertKind ? { alertKind: extra.alertKind } : {}) }).catch(() => undefined);
+    return;
+  }
+  // The phone's own switches: an approval is a "needs" push, and anything else Tic says unprompted is a "done" push.
+  const kind: AlertKind = extra.alertKind ?? (notice === 'approval' ? 'needs' : 'done');
+  const tag = extra.approvalId ? `tic-approval-${extra.approvalId}` : extra.channel ? `tic-${ticId}-channel-${extra.channel}` : `tic-${ticId}-${notice}`;
+  await pushToPhones({ title, body: body.slice(0, 160), path: '/phone?tab=tic', tag }, kind).catch(() => 0);
 }
 
 const COULD_NOT_ANSWER = 'Tic could not answer just now. Try again in a moment.';
@@ -410,11 +424,19 @@ const LAPSE_PUSH_GAP_MS = 60_000;
  * The person is pushed once for a batch of lapses, at most once a minute per Tic. The chat shows each note, and a request made
  * from a channel gets one line back there (lapseAndTell in loop.ts).
  */
-function pushLapsed(ticId: string): void {
-  const now = Date.now();
-  if ((lapsePushed.get(ticId) ?? 0) + LAPSE_PUSH_GAP_MS > now) return;
-  lapsePushed.set(ticId, now);
-  void notify(ticId, 'No yes came in time', 'Nothing was done for a request. Open Tic to ask again if you still want it.', 'approval');
+function pushLapsed(ticId: string, lapsed: Approval[] = []): void {
+  void (async () => {
+    // In quiet hours the lapses wait for the morning, where each is said as lapsed (morning.ts).
+    const settings = await readSettings(ticId).catch(() => null);
+    if (settings && inQuietHours(settings.quiet)) {
+      for (const item of lapsed) await holdForMorning(ticId, { title: 'No yes came in time', body: `Nothing was done for: ${item.preview}`, approvalId: item.id }).catch(() => undefined);
+      return;
+    }
+    const now = Date.now();
+    if ((lapsePushed.get(ticId) ?? 0) + LAPSE_PUSH_GAP_MS > now) return;
+    lapsePushed.set(ticId, now);
+    await notify(ticId, 'No yes came in time', 'Nothing was done for a request. Open Tic to ask again if you still want it.', 'approval');
+  })().catch(() => undefined);
 }
 
 /** Lapses a request when its time is up, without anyone opening the page. */
@@ -1134,7 +1156,7 @@ async function deliver(ticId: string, title: string, message: string, notice: No
   if (!allowedBy(settings, notice)) return undefined;
   if (notice !== 'reminder' && inQuietHours(settings.quiet)) return 'Quiet hours, so it waited in the app.';
   if (channel === 'phone') {
-    const sent = await pushToPhones({ title, body: message.slice(0, 160), path: '/phone?tab=tic', tag: `tic-${ticId}` }).catch(() => 0);
+    const sent = await pushToPhones({ title, body: message.slice(0, 160), path: '/phone?tab=tic', tag: `tic-${ticId}-${notice}` }, 'done').catch(() => 0);
     return sent ? undefined : 'No phone is paired, so it stayed in the app.';
   }
   if (channel === 'telegram') {
@@ -1167,6 +1189,30 @@ async function alertStreak(ticId: string, routine: Routine, reason: string): Pro
   await pauseAgentForFailures(ticId, routine.id, reason).catch(() => undefined);
 }
 setStreakAlert(alertStreak);
+
+/** The clock time of a due slot, as the person reads it. */
+const clockOf = (at: number): string => new Date(at).toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit' });
+
+/** Each scheduler pass: what was held for the morning goes out once quiet hours end. */
+async function morningTick(ticId: string, now: number): Promise<void> {
+  const settings = await readSettings(ticId).catch(() => null);
+  if (!settings) return;
+  await sendMorning(ticId, now, inQuietHours(settings.quiet, new Date(now)));
+}
+
+setRoutineHooks({
+  tick: morningTick,
+  // A slot the Mac slept through is said once, with its due time and how to run it now.
+  missed: (ticId, title, due) => notify(ticId, `${title} did not run`, `It was due ${clockOf(due)} and the Mac was asleep or off. Run it now from Routines.`, 'routine', { hold: true, alertKind: 'done' }),
+  // Today's token limit is reached, so a routine waits for the count to reset, as it does for quiet hours.
+  limited: async (ticId) => {
+    const { dailyTokens } = await readSettings(ticId);
+    return dailyTokens !== undefined && ticTokensToday() >= dailyTokens;
+  },
+});
+
+// A chat channel that stops for good is told through the phone, once (channels/outage.ts).
+setOutageAlert(({ ticId, channel, title, body }) => notify(ticId, title, body, 'routine', { channel, alertKind: 'stuck' }));
 
 /**
  * A watch matched: Tic is woken once with the matched words marked as other people's (and private for mail). If no model

@@ -27,6 +27,7 @@ import type { Approval, Entry, LearnedFact } from '../types';
 import { shared } from '../shared';
 import { takeFiles, type SlackFile, type SlackMediaDeps } from './slackMedia';
 import { pictureForReply, recordSentPicture, replyContext } from '../pictureReplies';
+import { noteChannelState } from './outage';
 
 const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
 
@@ -260,6 +261,7 @@ function newCode(): string {
 const setStatus = (ticId: string, change: Partial<{ state: SlackState; lastError?: string; botName?: string; workspace?: string }>) => {
   const prev = statusByTic.get(ticId) ?? { state: 'off' as SlackState, ignored: 0 };
   statusByTic.set(ticId, { ...prev, ...change });
+  noteChannelState(ticId, 'slack', change.state, change.lastError);
 };
 
 /** Makes a new pairing code for this Tic, valid for an hour. It replaces any earlier code. */

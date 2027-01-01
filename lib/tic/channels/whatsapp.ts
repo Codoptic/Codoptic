@@ -27,6 +27,7 @@ import { WHATSAPP_PIECE, splitWhatsApp, toWhatsApp } from './whatsappFormat';
 import { takeWhatsAppFile, type Transcriber, type WhatsAppFile } from './whatsappMedia';
 import type { Describe } from '../attachments';
 import { pictureForReply, recordSentPicture, replyContext } from '../pictureReplies';
+import { noteChannelState } from './outage';
 
 export const WHATSAPP_ACCOUNT = 'tic-whatsapp-linked-device';
 const BACKOFF_START_MS = 2_000;
@@ -173,6 +174,7 @@ const withDeps = (overrides: Partial<WhatsAppDeps> = {}): WhatsAppDeps => ({ ...
 
 const setStatus = (ticId: string, change: Partial<{ state: WhatsAppState; qr?: string; lastError?: string }>) => {
   statusByTic.set(ticId, { state: 'off', ...statusByTic.get(ticId), ...change });
+  noteChannelState(ticId, 'whatsapp', change.state, change.lastError);
 };
 
 /** The number part and the device part of an id, with the device removed: 123:4@s.whatsapp.net is 123@s.whatsapp.net. */
