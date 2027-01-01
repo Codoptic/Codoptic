@@ -76,7 +76,9 @@ These match `codoptic exec`. See the table at the top of `lib/code-space/cli/exe
 - It prints the run, the step, its input and what will happen, then asks `Approve? [y/N]`.
 - `--for-run` allows the step for the rest of the run, after a second question. It is offered only where the page offers
   "Allow for this run".
-- A step that has to be set up on the person's Mac (`atMac`) cannot be approved from the terminal. It can be declined.
+- A step that has to be set up on the person's Mac (`atMac`), and a trust or MCP server question (answered in Codoptic, `inCodoptic`), cannot be approved from the terminal. It can be declined.
+- Approving also needs the Settings switch "Approve from the terminal and editors" (off by default, under the coding agent). With it off, `approve` says so, exits 3, and the run keeps waiting. Turning it on makes a secret that only approve accepts; turning it off deletes it. Declining needs only the API token.
+- Limit: the secret is hidden from the shell under the macOS sandbox and under bubblewrap on Linux. Under Landlock on Linux, the file cannot be hidden and the port is not restricted (Landlock here handles files only), so a command can read the secret and approve while the switch is on. With the sandbox off, any command can read it too.
 - In a script there is no one to ask, so `approve` refuses unless the approval's id is named with `--yes`:
   `codoptic approve <run> <approval-id> --yes`. `--yes` without an id is refused.
 - `decline` needs no question. It tells the run why it was declined.
