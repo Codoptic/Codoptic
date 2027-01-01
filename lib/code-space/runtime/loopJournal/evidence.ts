@@ -1,4 +1,5 @@
 import { processShared } from '@/lib/processShared';
+import { checksIn } from '../commandProof';
 import type { Evidence } from './journal';
 
 /**
@@ -14,6 +15,12 @@ export function noteRunCommand(sessionId: string, command: string, exitCode: num
   list.push({ command: command.slice(0, 500), exitCode, at });
   if (list.length > KEPT) list.splice(0, list.length - KEPT);
   runs.set(sessionId, list);
+}
+
+/** Records a line that ran: each test, build or lint run in it with its own exit code, or the line itself when it holds none. */
+export function noteRunLine(sessionId: string, run: Parameters<typeof checksIn>[0], root?: string | null): void {
+  const checks = checksIn(run, root);
+  for (const item of checks.length ? checks : [{ command: run.line, exitCode: run.exitCode }]) noteRunCommand(sessionId, item.command, item.exitCode);
 }
 
 /** The commands that ran at or after `since`, oldest first. */
