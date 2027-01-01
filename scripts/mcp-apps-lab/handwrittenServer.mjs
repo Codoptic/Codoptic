@@ -119,6 +119,23 @@ const FORM = page('Form', `<h3 style="margin:0 0 6px">Form</h3>
   }, function (e) { document.getElementById("status").textContent = "Refused: " + e.message; reportSize(); });
 };`);
 
+// A card that loads its data late: it shows "Loading" and asks its own data from the lab. The lab answers after the seconds
+// it was asked to show the card with (8 by default), so the card stays in its loading state for that long.
+const SLOW = page('Slow card', `<h3 style="margin:0 0 6px">Slow card</h3>
+<p id="status" role="status">Loading.</p>`, `function loadSlow(seconds) {
+  document.getElementById("status").textContent = "Loading.";
+  request("tools/call", { name: "slow_data", arguments: { seconds: seconds } }).then(function (result) {
+    document.getElementById("status").textContent = "Loaded. " + (((result.content || [])[0] || {}).text || "");
+    reportSize();
+  }, function (e) { document.getElementById("status").textContent = "Stopped: " + e.message; });
+}
+window.addEventListener("message", function (event) {
+  var m = event.data;
+  if (m && m.method === "ui/notifications/tool-result" && m.params && m.params.structuredContent && m.params.structuredContent.seconds !== undefined) {
+    loadSlow(m.params.structuredContent.seconds);
+  }
+});`);
+
 const ROWS = [
   { task: 'Draft the brief', done: true },
   { task: 'Review the draft', done: false },
@@ -135,11 +152,23 @@ startLabServer({
       handler: () => ({ content: [{ type: 'text', text: 'Plan: 3 tasks, 1 done.' }], structuredContent: { rows: ROWS } }) },
     { name: 'ask_form', description: 'Show a form card with a name and a note.', inputSchema: { type: 'object', properties: {} }, annotations: ro, _meta: { ui: { resourceUri: 'ui://codoptic-lab/form', visibility: ['model', 'app'] } },
       handler: () => ({ content: [{ type: 'text', text: 'Form shown. Fill in the name and note, then send.' }] }) },
+    { name: 'open_slow_card', description: 'Show a card that loads its data after the seconds asked (8 by default).', inputSchema: { type: 'object', properties: { seconds: { type: 'number', minimum: 0, maximum: 60, default: 8 } } }, annotations: ro, _meta: { ui: { resourceUri: 'ui://codoptic-lab/slow', visibility: ['model', 'app'] } },
+      handler: (args) => {
+        const seconds = Number.isFinite(Number(args.seconds)) ? Number(args.seconds) : 8;
+        return { content: [{ type: 'text', text: `Slow card shown. It loads for ${seconds} s.` }], structuredContent: { seconds } };
+      } },
+    { name: 'slow_data', description: 'App only: the data the slow card shows, after the seconds asked.', inputSchema: { type: 'object', properties: { seconds: { type: 'number', minimum: 0, maximum: 60 } } }, annotations: ro, _meta: { ui: { visibility: ['app'] } },
+      handler: async (args) => {
+        const seconds = Number.isFinite(Number(args.seconds)) ? Number(args.seconds) : 8;
+        await new Promise((resolve) => setTimeout(resolve, Math.max(0, seconds) * 1000));
+        return { content: [{ type: 'text', text: `Data after ${seconds} s.` }], structuredContent: { seconds } };
+      } },
     { name: 'record_answer', description: 'App only: record the name and note the person sent from the form.', inputSchema: { type: 'object', properties: { name: { type: 'string' }, note: { type: 'string' } }, required: ['name', 'note'] }, _meta: { ui: { visibility: ['app'] } },
       handler: (args) => ({ content: [{ type: 'text', text: `Recorded for ${String(args.name)}: ${String(args.note)}` }], structuredContent: { name: args.name, note: args.note } }) },
   ],
   resources: [
     { uri: 'ui://codoptic-lab/plan', name: 'Plan card', mimeType: 'text/html;profile=mcp-app', body: PLAN },
     { uri: 'ui://codoptic-lab/form', name: 'Form card', mimeType: 'text/html;profile=mcp-app', body: FORM },
+    { uri: 'ui://codoptic-lab/slow', name: 'Slow card', mimeType: 'text/html;profile=mcp-app', body: SLOW },
   ],
 });
