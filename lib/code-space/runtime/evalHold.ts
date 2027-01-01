@@ -29,8 +29,10 @@ export const HELD_READ_TOOLS: ReadonlySet<string> = new Set([
 /**
  * Commands a comparison may run only inside the Mac sandbox (sandboxRuntime.ts): writes stay in the copy and its temporary folder,
  * and the network is off. Where that sandbox is not there, the command is held like a write and the panel says so.
+ * run_script is sealed the same way: its own engine has no file or network access, and each tool call it makes still passes
+ * this gate. run_validation_matrix runs the project's checks as a command, so it is sealed like run_command.
  */
-export const SANDBOXED_TOOLS: ReadonlySet<string> = new Set(['run_command']);
+export const SANDBOXED_TOOLS: ReadonlySet<string> = new Set(['run_command', 'run_script', 'run_validation_matrix']);
 
 /** Helpers run under the same hold: every call a helper makes is checked by this gate in its own turn (the scope follows it). */
 export const HELPER_TOOLS: ReadonlySet<string> = new Set(['spawn_subagent']);
