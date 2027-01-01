@@ -1,11 +1,11 @@
 /**
- * Descriptions that say something a board does not show. A picture's alt text, or an aria-label, is read out to a blind visitor,
+ * Descriptions that say something a board does not show. A picture's alt text, an aria-label or a title is read out to a blind visitor,
  * so it stays; but the owner is shown each one that has a word the board does not show anywhere, before the link is made.
  * Pure: it reads the copy's markup text, so it runs on the Mac with no browser.
  */
 import type { ShareSnapshot } from './snapshot';
 
-const DESCRIPTION_ATTR = /\s(?:alt|aria-label)="([^"]*)"/g;
+const DESCRIPTION_ATTR = /\s(?:alt|aria-label|title)="([^"]*)"/g;
 const WORD = /[A-Za-z]{3,}/g;
 
 const decode = (text: string) =>

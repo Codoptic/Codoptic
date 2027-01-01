@@ -16,6 +16,10 @@ describe('descriptions the board does not show', () => {
     const list = descriptionsToReview(snap('<h1>Spring menu</h1><img alt="Spring menu"><img alt="secret payroll plan">'));
     expect(list).toEqual(['secret payroll plan']);
   });
+  it('lists a title with a word no board shows, and keeps one the board shows', () => {
+    const list = descriptionsToReview(snap('<h1>Spring menu</h1><span title="Spring menu">a</span><span title="pay rise list">b</span>'));
+    expect(list).toEqual(['pay rise list']);
+  });
   it('an aria-label that repeats visible text is not listed', () => {
     expect(descriptionsToReview(snap('<button aria-label="Order now">Order now</button>'))).toEqual([]);
   });
