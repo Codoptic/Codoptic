@@ -1,7 +1,7 @@
 /**
  * One conversation per design, kept outside the panel. The panel is taken down whenever another tab is opened or the panel is
  * closed, so a conversation kept inside it was lost, and a turn still running had nothing to report to. Lines and history also go
- * to this tab's session storage, so a reload keeps them.
+ * to this browser's local storage under the design's id, so a reload, a new tab or a restart keeps them. The server keeps no chat.
  */
 import type { Line } from './transcript';
 
@@ -19,6 +19,8 @@ export interface ChatState {
 
 /** The most lines kept over a reload. */
 const KEPT_LINES = 80;
+/** The most messages of the model's history kept over a reload. */
+const HISTORY_KEPT = 40;
 const EMPTY: ChatState = { lines: [], draft: '', files: [], since: null, history: [], taken: null };
 const KEY = (id: string) => `codesign.chat.${id}`;
 
@@ -28,7 +30,8 @@ const running = new Map<string, AbortController>();
 
 function saved(id: string): ChatState {
   try {
-    const raw = JSON.parse(sessionStorage.getItem(KEY(id)) ?? 'null') as Partial<ChatState> | null;
+    // A chat saved by an earlier build of this tab is read once, then moved to local storage on the next write.
+    const raw = JSON.parse(localStorage.getItem(KEY(id)) ?? sessionStorage.getItem(KEY(id)) ?? 'null') as Partial<ChatState> | null;
     if (raw && Array.isArray(raw.lines) && Array.isArray(raw.history)) return { ...EMPTY, lines: raw.lines, history: raw.history };
   } catch {
     // Storage blocked or unreadable: the conversation starts empty.
@@ -52,10 +55,10 @@ export function changeChat(id: string, change: (now: ChatState) => Partial<ChatS
   const now = readChat(id);
   const next = { ...now, ...change(now) };
   chats.set(id, next);
-  // Written when a turn ends, not on each word of it.
-  if (next.since === null && (next.lines !== now.lines || now.since !== null)) {
+  // Written when the lines or the history change, so a person's message is kept even if the page is closed mid-turn.
+  if (next.lines !== now.lines || next.history !== now.history) {
     try {
-      sessionStorage.setItem(KEY(id), JSON.stringify({ lines: next.lines.slice(-KEPT_LINES), history: next.history }));
+      localStorage.setItem(KEY(id), JSON.stringify({ lines: next.lines.slice(-KEPT_LINES), history: next.history.slice(-HISTORY_KEPT) }));
     } catch {
       // Storage blocked or full: the conversation still works until the page is left.
     }
