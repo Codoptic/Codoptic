@@ -42,6 +42,8 @@ export interface StdioServerSpec {
   args: string[];
   env: Record<string, string>;
   timeoutMs: number;
+  /** True when the person's file gave no timeout, so timeoutMs is the default: a tool call then gets its own longer window (session.ts). */
+  timeoutDefaulted?: boolean;
   /** Turned off by the person: listed, never started. */
   disabled?: boolean;
 }
@@ -53,6 +55,7 @@ export interface HttpServerSpec {
   url: string;
   headers: Record<string, string>;
   timeoutMs: number;
+  timeoutDefaulted?: boolean;
   disabled?: boolean;
   oauth?: OAuthSettings;
 }
@@ -157,6 +160,7 @@ export function parseMcpConfig(text: string, scope: McpScope = 'project'): McpCo
     if (!isPlainObject(raw)) return fail('mcp_config_invalid', `server "${name}" must be an object`);
     const timeoutMs = timeoutOf(raw.timeoutMs);
     if (timeoutMs === null) return fail('mcp_config_invalid', `server "${name}" has an invalid timeoutMs`);
+    const timeoutDefaulted = raw.timeoutMs === undefined;
     if (raw.disabled !== undefined && typeof raw.disabled !== 'boolean') return fail('mcp_config_invalid', `server "${name}" has an invalid disabled`);
     const disabled = raw.disabled === true;
     // Claude's SSE and WebSocket transports are not spoken here: refuse them by name, not as a broken HTTP server.
@@ -197,7 +201,7 @@ export function parseMcpConfig(text: string, scope: McpScope = 'project'): McpCo
         headerEntries[header] = value;
       }
       const storedUrl = hasTemplate(raw.url) ? raw.url : url.toString();
-      servers.push({ transport: 'http', name, scope, url: storedUrl, headers: headerEntries, timeoutMs, disabled, ...(oauth.oauth ? { oauth: oauth.oauth } : {}) });
+      servers.push({ transport: 'http', name, scope, url: storedUrl, headers: headerEntries, timeoutMs, timeoutDefaulted, disabled, ...(oauth.oauth ? { oauth: oauth.oauth } : {}) });
       continue;
     }
     if (raw.oauth !== undefined) return fail('mcp_config_invalid', `server "${name}" has an oauth block but no url`);
@@ -224,7 +228,7 @@ export function parseMcpConfig(text: string, scope: McpScope = 'project'): McpCo
         env[key] = value;
       }
     }
-    servers.push({ transport: 'stdio', name, scope, command, args, env, timeoutMs, disabled });
+    servers.push({ transport: 'stdio', name, scope, command, args, env, timeoutMs, timeoutDefaulted, disabled });
   }
   return { ok: true, servers };
 }

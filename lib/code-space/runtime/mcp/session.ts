@@ -56,6 +56,18 @@ interface QuestionClock {
  */
 export const MAX_CALL_MS = 10 * 60_000;
 
+/**
+ * How long a call may go without a progress report when the person's file gives no timeout for the server. Most servers never send
+ * progress, so this is the window a plain call gets. A timeout the person set in the file is obeyed instead (spec.timeoutMs).
+ * Starting and listing keep the spec's 30 seconds.
+ */
+export const CALL_WITHOUT_PROGRESS_MS = 5 * 60_000;
+
+/** The window one tool call gets between progress reports (or from its start, without any). */
+export function callWindowOf(spec: { timeoutMs: number; timeoutDefaulted?: boolean }, silentMs: number = CALL_WITHOUT_PROGRESS_MS): number {
+  return spec.timeoutDefaulted ? silentMs : spec.timeoutMs;
+}
+
 export interface CallOutcome {
   text: string;
   images?: Array<{ mediaType: string; data: string }>;
@@ -84,7 +96,7 @@ export class McpSession {
 
   constructor(
     readonly spec: StdioServerSpec | HttpServerSpec,
-    private readonly options: { cwd?: string; fetch?: FetchLike; authProvider?: SessionAuthProvider; onToolsChanged?: () => void; maxCallMs?: number } = {},
+    private readonly options: { cwd?: string; fetch?: FetchLike; authProvider?: SessionAuthProvider; onToolsChanged?: () => void; maxCallMs?: number; silentCallMs?: number } = {},
   ) {}
 
   /** The protocol revision the server agreed to, for example 2026-07-28 or 2025-11-25. Undefined before the connection is up. */
@@ -235,7 +247,7 @@ export class McpSession {
             options.onProgress?.(report);
           },
         }),
-        this.spec.timeoutMs,
+        callWindowOf(this.spec, this.options.silentCallMs),
         'mcp_call_timeout',
         clock,
         {
