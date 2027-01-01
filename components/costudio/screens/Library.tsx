@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { LibraryItem } from '../api';
 import { libraryPictureUrl } from '../api';
 import type { LibraryView } from '../client/useLibrary';
@@ -9,6 +9,47 @@ import { CommitText } from './Commit';
 export const KIND_NAMES: Record<LibraryItem['kind'], string> = { person: 'Person', place: 'Place', look: 'Look' };
 const LABEL = 'text-xs font-medium uppercase tracking-wide text-ink-400';
 const BUTTON = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border-ink-600 px-3 text-sm text-ink-100 hover:border-ink-400 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:min-h-9';
+/** From this many entries on, the library has a search box. */
+export const SEARCH_FROM = 12;
+
+/** An entry matches a search when its name or its kind contains the words typed, whatever the case. */
+export function matchesLibrarySearch(item: LibraryItem, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return item.name.toLowerCase().includes(q) || KIND_NAMES[item.kind].toLowerCase().includes(q);
+}
+
+/** The search over a long library: the box, the entries that match, and a way out when none do. */
+function useLibrarySearch(entries: LibraryItem[]) {
+  const [query, setQuery] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const searchable = entries.length >= SEARCH_FROM;
+  const shown = searchable ? entries.filter((item) => matchesLibrarySearch(item, query)) : entries;
+  /** The down arrow in the box moves focus to the first entry. */
+  const onBoxKey = (e: ReactKeyboardEvent) => {
+    if (e.key !== 'ArrowDown') return;
+    const first = listRef.current?.querySelector<HTMLElement>('button:not([disabled])');
+    if (first) { e.preventDefault(); first.focus(); }
+  };
+  const clear = () => { setQuery(''); inputRef.current?.focus(); };
+  return { query, setQuery, inputRef, listRef, searchable, shown, onBoxKey, clear };
+}
+
+/** The search box and, when nothing matches, the words that say so with a way to clear the search. */
+function LibrarySearchBox({ search, label }: { search: ReturnType<typeof useLibrarySearch>; label: string }) {
+  return (
+    <div className="grid min-w-0 gap-1">
+      <input ref={search.inputRef} type="search" aria-label={label} placeholder="Search by name or kind" value={search.query} onChange={(e) => search.setQuery(e.target.value)} onKeyDown={search.onBoxKey} className="h-11 w-full min-w-0 rounded-lg border border-ink-700 bg-ink-950 px-3 text-sm text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:h-9" />
+      {search.query.trim() && search.shown.length === 0 ? (
+        <p role="status" className="flex items-center gap-2 text-xs text-ink-300">
+          <span className="min-w-0 flex-1">Nothing matches “{search.query.trim()}”.</span>
+          <button type="button" onClick={search.clear} className="min-h-11 shrink-0 px-2 text-accent md:min-h-8">Clear search</button>
+        </p>
+      ) : null}
+    </div>
+  );
+}
 
 /** A library entry's thumbnail, or a word when it has no picture. */
 function Thumb({ item }: { item: LibraryItem }) {
@@ -24,12 +65,14 @@ function Thumb({ item }: { item: LibraryItem }) {
 /** The library on the film's settings: people, places and looks, with a rename and a removal that can be taken back. */
 export function LibrarySection({ library }: { library: LibraryView }) {
   const count = library.entries.length;
+  const search = useLibrarySearch(library.entries);
   return (
     <section aria-label="Library" className="grid gap-2 border-t border-ink-800 pt-4">
       <p className={LABEL}>Library <span className="normal-case tracking-normal tabular-nums text-ink-400">{count} of {library.limit}</span></p>
       {library.loaded && count === 0 ? <p className="text-sm text-ink-400">The library is empty. Save a person, place or look from a shot.</p> : null}
-      <ul className="grid gap-2">
-        {library.entries.map((item) => (
+      {search.searchable ? <LibrarySearchBox search={search} label="Search the library" /> : null}
+      <ul ref={search.listRef} className="grid gap-2">
+        {search.shown.map((item) => (
           <li key={item.id} className="grid min-w-0 grid-cols-[4rem_minmax(0,1fr)] items-center gap-2 rounded-lg border border-ink-800 p-2">
             <Thumb item={item} />
             <div className="grid min-w-0 gap-1">
@@ -55,10 +98,13 @@ export function LibrarySection({ library }: { library: LibraryView }) {
 
 /** The library's entries to pick into a shot. One pick is one change in the film. */
 export function LibraryPicker({ library, disabled, onPick }: { library: LibraryView; disabled: boolean; onPick: (item: LibraryItem) => void }) {
+  const search = useLibrarySearch(library.entries);
   if (library.loaded && library.entries.length === 0) return <p className="text-xs text-ink-400">The library is empty. Save a person, place or look first.</p>;
   return (
-    <ul aria-label="Library entries" className="grid max-h-72 min-w-0 grid-cols-[minmax(0,1fr)] gap-1 overflow-y-auto">
-      {library.entries.map((item) => (
+    <div className="grid min-w-0 gap-1">
+      {search.searchable ? <LibrarySearchBox search={search} label="Search the library" /> : null}
+    <ul ref={search.listRef} aria-label="Library entries" className="grid max-h-72 min-w-0 grid-cols-[minmax(0,1fr)] gap-1 overflow-y-auto">
+      {search.shown.map((item) => (
         <li key={item.id} className="min-w-0">
           <button type="button" disabled={disabled} onClick={() => onPick(item)} className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-lg border border-ink-700 p-1.5 text-left text-sm text-ink-100 hover:border-ink-500 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
             <Thumb item={item} />
@@ -68,6 +114,7 @@ export function LibraryPicker({ library, disabled, onPick }: { library: LibraryV
         </li>
       ))}
     </ul>
+    </div>
   );
 }
 
