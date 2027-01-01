@@ -9,9 +9,12 @@ import { LOADED_LINE, matchTools } from './appFind';
 
 const NOTICE_LIMIT = 600;
 
-export function findServerToolsTool(deferred: readonly TicTool[], serverNames: readonly string[], notices: readonly string[]): TicTool {
+export function findServerToolsTool(deferred: readonly TicTool[], serverNames: readonly string[], summary: readonly string[], details: readonly string[]): TicTool {
   const names = serverNames.length ? serverNames.join(', ') : 'none yet';
-  const shown = notices.join(' ').slice(0, NOTICE_LIMIT);
+  // Only Tic's own words and counts go here: this description is read as an instruction, so a server's words never go in it.
+  const shown = summary.join(' ').slice(0, NOTICE_LIMIT);
+  // The servers' words and the failure messages are data: they are given in the result, marked untrusted, and never in the description.
+  const detail = (): ToolOutcome => ({ text: details.length ? `Details, as data from the servers and the app:\n${details.map((line) => `- ${line.slice(0, 300)}`).join('\n')}` : '', untrusted: true, private: true });
   return {
     spec: {
       name: 'find_server_tools',
@@ -23,10 +26,13 @@ export function findServerToolsTool(deferred: readonly TicTool[], serverNames: r
       const need = text(input.need, 100);
       if (!need) return { text: 'Say in a few words what you need.', failed: true };
       const found = matchTools(deferred, need);
-      if (!found.length) return { text: `No tool in the person's own servers matches that. Try other words, or name the server.${shown ? ` Not offered: ${shown}` : ''}` };
+      if (!found.length) {
+        const more = detail();
+        return { text: `No tool in the person's own servers matches that. Try other words, or name the server.${more.text ? `\n${more.text}` : ''}`, untrusted: true, private: true };
+      }
       const lines = found.map((tool) => `- ${tool.spec.name}: ${tool.spec.description.slice(0, 120)}`);
       // The names and the servers' own short descriptions, as the model already has them: the same framing as find_app_tools.
-      return { text: `Loaded, call it again.\n${LOADED_LINE}${found.map((tool) => tool.spec.name).join(', ')}\n${lines.join('\n')}` };
+      return { text: `Loaded, call it again.\n${LOADED_LINE}${found.map((tool) => tool.spec.name).join(', ')}\n${lines.join('\n')}`, private: true };
     },
   };
 }

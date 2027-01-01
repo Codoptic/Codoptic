@@ -320,15 +320,23 @@ async function appTools(deps: McpDeps): Promise<TicTool[]> {
   return [...(await appToolsFor(deps.apps)), ...suggestAppTools({ port: deps.apps.port })];
 }
 
-/** The person's own servers' tools, and what is not offered and why. Never throws. */
+/**
+ * The person's own servers' tools, and what is not offered. `summary` is Tic's own fixed words with counts: it goes into the description
+ * of find_server_tools. `details` holds the servers' words and the messages of failures: they go only into the tool's result, as data.
+ */
 interface LocalTools {
   tools: TicTool[];
-  /** Short lines for the model: a server that did not start or is not approved, tools waiting for approval, tools over a limit. */
-  notices: string[];
+  summary: string[];
+  details: string[];
 }
 
+const plural = (count: number, one: string, many: string): string => (count === 1 ? one : many);
+
 async function localTools(deps: McpDeps): Promise<LocalTools> {
-  const notices: string[] = [];
+  const details: string[] = [];
+  let failed = 0;
+  let remote = 0;
+  let waiting = 0;
   const built: TicTool[] = [];
   try {
     const servers = deps.servers ?? (await userServers());
@@ -336,36 +344,44 @@ async function localTools(deps: McpDeps): Promise<LocalTools> {
     for (const spec of servers) {
       if (spec.disabled) continue;
       if (spec.transport !== 'stdio') {
-        notices.push(`"${spec.name}" is a remote server, which Tic does not use yet.`);
+        remote += 1;
+        details.push(`"${spec.name}" is a remote server, which Tic does not use yet.`);
         continue;
       }
-      const root = await approvingRoot(spec, roots, deps);
       // Not approved yet is the normal gate (the Tool servers screen shows it), not an omission: no notice.
+      const root = await approvingRoot(spec, roots, deps);
       if (!root) continue;
       let listing: Listing;
       try {
         listing = await listOffered(spec, root, deps);
       } catch (error) {
-        notices.push(`"${spec.name}" did not start: ${message(error)}`);
+        failed += 1;
+        details.push(`"${spec.name}" did not start: ${message(error)}`);
         continue;
       }
-      if (listing.waiting > 0) notices.push(`${listing.waiting} tool${listing.waiting === 1 ? '' : 's'} of "${spec.name}" wait${listing.waiting === 1 ? 's' : ''} for your approval in Codoptic.`);
-      for (const note of listing.notes) notices.push(`"${spec.name}": ${note}`);
+      waiting += listing.waiting;
+      if (listing.waiting > 0) details.push(`${listing.waiting} tool${plural(listing.waiting, '', 's')} of "${spec.name}" wait for your approval in Codoptic.`);
+      for (const note of listing.notes) details.push(`"${spec.name}": ${note}`);
       for (const tool of listing.tools) {
         const item = toTicTool(spec, root, tool, deps);
         if (item) built.push(item);
       }
     }
   } catch {
-    return { tools: [], notices: [] };
+    return { tools: [], summary: [], details: [] };
   }
+  const summary: string[] = [];
+  if (failed) summary.push(`${failed} ${plural(failed, 'server', 'servers')} ${plural(failed, 'did', 'did')} not start.`);
+  if (remote) summary.push(`${remote} remote ${plural(remote, 'server is', 'servers are')} not used by Tic yet.`);
+  if (waiting) summary.push(`${waiting} ${plural(waiting, 'tool waits', 'tools wait')} for approval in Codoptic.`);
   if (built.length > MCP_TOOL_LIMIT) {
-    notices.push(`Only ${MCP_TOOL_LIMIT} tools in all are kept; ${built.length - MCP_TOOL_LIMIT} more are not offered.`);
+    const more = built.length - MCP_TOOL_LIMIT;
+    summary.push(`Only ${MCP_TOOL_LIMIT} tools in all are kept; ${more} more ${plural(more, 'is', 'are')} not offered.`);
   }
   const kept = built.slice(0, MCP_TOOL_LIMIT);
   const deferred = kept.length > DIRECT_LOCAL_TOOLS;
   const tools = deferred ? kept.map((tool) => ({ ...tool, deferred: true })) : kept;
-  if (!deferred && notices.length === 0) return { tools, notices };
+  if (!deferred && summary.length === 0 && details.length === 0) return { tools, summary, details };
   const serverNames = [...new Set(kept.map((tool) => tool.spec.name.split('__')[1] ?? ''))].filter(Boolean);
-  return { tools: [findServerToolsTool(deferred ? tools : [], serverNames, notices), ...tools], notices };
+  return { tools: [findServerToolsTool(deferred ? tools : [], serverNames, summary, details), ...tools], summary, details };
 }
