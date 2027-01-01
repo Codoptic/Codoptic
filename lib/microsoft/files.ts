@@ -14,7 +14,7 @@ export const READ_BYTES_LIMIT = 20 * 1024 * 1024;
 export const WRITE_LIMIT = 1_000_000;
 const TEXT_EXT = /\.(txt|md|csv|json|log)$/i;
 
-export interface FileHit { id: string; name: string; size: number; modified: string; site?: string }
+export interface FileHit { id: string; name: string; size: number; modified: string; folder: string; site?: string }
 
 /** The folder an item sits in, in words: the part of Graph's path after the drive's root. The top of the drive is named so. */
 export function folderOf(item: Record<string, unknown>): string {
