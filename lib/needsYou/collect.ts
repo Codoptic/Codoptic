@@ -9,6 +9,7 @@ import { allRunRecords, hasEnded, listRunRecords } from '@/lib/code-space/runtim
 import { home, isLive } from '@/lib/remote/inbox';
 import { listRecords } from '@/lib/research/store';
 import { redactSecretsDeep } from '@/lib/security/secrets';
+import { shareCommentNeeds } from '@/lib/share/needs';
 import { ticView } from '@/lib/tic/api';
 import { listTics } from '@/lib/tic/store';
 import { approvalFields, questionAsk } from './phoneFields';
@@ -87,6 +88,7 @@ export async function needsYou({ phone = false, now = Date.now() }: { phone?: bo
     read('Reviews and audits', () => reviewItems(now)),
     read('Issues', deliveryNeeds),
     read('Workflows', workflowNeeds),
+    ...(phone ? [] : [read('Shared links', async () => shareCommentNeeds(now))]),
   ]);
   const dismissed = await dismissedMap();
   const view = groupNeeds(items, dismissed);

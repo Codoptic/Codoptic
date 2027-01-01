@@ -3,19 +3,26 @@
 import { useEffect, useState } from 'react';
 import { SharePanel } from './SharePanel';
 
-/** Opens the Share panel over the editor. Escape or a press outside the panel closes it. */
-export function ShareButton({ designId, boardId }: { designId: string; boardId?: string }) {
-  const [open, setOpen] = useState(false);
-
+/** The Share panel over the page, closed by Escape or a press outside it. Opened by the editor's Share button. */
+export function ShareDialog({ designId, boardId, onClose, onSendToChat }: { designId: string; boardId?: string; onClose: () => void; onSendToChat?: (text: string) => void }) {
   useEffect(() => {
-    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
+  }, [onClose]);
 
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <SharePanel designId={designId} boardId={boardId} onClose={onClose} onSendToChat={onSendToChat} />
+    </div>
+  );
+}
+
+/** Opens the Share panel from a button of its own. The editor uses ShareDialog with its own button instead. */
+export function ShareButton({ designId, boardId }: { designId: string; boardId?: string }) {
+  const [open, setOpen] = useState(false);
   return (
     <>
       <button
@@ -27,11 +34,7 @@ export function ShareButton({ designId, boardId }: { designId: string; boardId?:
       >
         Share
       </button>
-      {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onMouseDown={(e) => e.target === e.currentTarget && setOpen(false)}>
-          <SharePanel designId={designId} boardId={boardId} onClose={() => setOpen(false)} />
-        </div>
-      )}
+      {open && <ShareDialog designId={designId} boardId={boardId} onClose={() => setOpen(false)} />}
     </>
   );
 }
