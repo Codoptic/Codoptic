@@ -1,4 +1,5 @@
 import type { CodeSpaceUndo } from '@/lib/code-space/core';
+import { readableResult } from '@/lib/mcpApps/cardWords';
 import { splitAttached, type AttachedFile } from '@/lib/remote/attachmentLimits';
 import { compactDiff, diffLines } from '@/lib/text/diffLines';
 import type { AgentRunFeedEntry, CodeSpaceAgentSession } from '@/lib/code-space/core';
@@ -372,7 +373,9 @@ export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number
     default:
       label = (STEP_WORDS[call.name] ?? call.name.replace(/_/g, ' ')) + (path ? ` ${path}` : '');
   }
-  const raw = call.error || (typeof call.output === 'string' ? call.output : call.output == null ? '' : JSON.stringify(call.output, null, 1));
+  const output = typeof call.output === 'string' ? call.output : call.output == null ? '' : JSON.stringify(call.output, null, 1);
+  // An app's answer reaches the model inside a frame with a notice; a person sees its words only.
+  const raw = call.error || (call.name.startsWith('mcp__') ? readableResult(output) : output);
   const detail = raw ? clipText(raw, 4_000, '\n…') : undefined;
   const picturePath = PICTURE_TOOLS.has(call.name) ? call.saved?.find(isPictureFile) : undefined;
   const report = call.name === 'deep_research' || call.name === 'research_followup' ? raw.match(/^Report: (\/research\/[a-f0-9]{12})$/m)?.[1] : undefined;
