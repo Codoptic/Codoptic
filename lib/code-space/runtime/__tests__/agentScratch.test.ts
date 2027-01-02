@@ -149,3 +149,13 @@ describe('prompt', () => {
     expect(prompt).not.toMatch(/run-scratch/);
   });
 });
+
+describe('a check named test_ at the root of a JavaScript project', () => {
+  it.each(['test_p34_debug2.mjs', './test_p41_routing.mjs', 'test_evaluate_direct.ts'])('reads as throwaway, since no runner picks it up: %s', (file) => {
+    expect(looksLikeScratchFile(file)).toBe(true);
+  });
+
+  it.each(['test-login.mjs', 'login.test.mjs', 'test_login.py', 'test/test_login.mjs', 'src/test_data.ts'])('leaves alone one that a runner takes, or that is not at the root: %s', (file) => {
+    expect(looksLikeScratchFile(file)).toBe(false);
+  });
+});

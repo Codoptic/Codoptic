@@ -22,6 +22,9 @@ const SCRIPT_EXTENSION = /\.(?:[cm]?[jt]sx?|py|rb|sh|bash|php|pl|go|rs)$/i;
 // Inside a folder the same words name real modules (src/auth/verify.ts, lib/debug.ts), so only these count there.
 const ROOT_SCRATCH_STEM = /^(?:verify|check|scratch|tmp|temp|try|debug|repro|sanity|probe|quick|adhoc|ad-hoc|playground)(?:$|[-_.])/i;
 const SCRATCH_STEM = /^(?:scratch|tmp|temp|adhoc|ad-hoc|playground)(?:$|[-_.])/i;
+// At the root, for JavaScript and TypeScript: test_p34_debug2.mjs. No test runner there picks up a name that begins with test_ (Node takes
+// test-x, x.test, x-test and x_test), so a check named so is never run again. One long run left 19 of them (2 January 2027).
+const UNRUN_TEST = /^test_.*\.[cm]?[jt]sx?$/i;
 // foo.scratch.ts, foo-tmp.js
 const SCRATCH_SUFFIX = /[-_.](?:scratch|tmp|temp)$/i;
 // A file under a tests or scripts folder is one the project keeps, whatever its name.
@@ -38,7 +41,7 @@ export function looksLikeScratchFile(filePath: string): boolean {
   if (!SCRIPT_EXTENSION.test(normalized) || KEPT_FOLDER.test(normalized)) return false;
   const stem = path.posix.basename(normalized).replace(SCRIPT_EXTENSION, '');
   const atRoot = !normalized.includes('/');
-  return (atRoot ? ROOT_SCRATCH_STEM : SCRATCH_STEM).test(stem) || SCRATCH_SUFFIX.test(stem);
+  return (atRoot ? ROOT_SCRATCH_STEM : SCRATCH_STEM).test(stem) || (atRoot && UNRUN_TEST.test(normalized)) || SCRATCH_SUFFIX.test(stem);
 }
 
 /**
