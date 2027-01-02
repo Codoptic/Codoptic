@@ -1,3 +1,4 @@
+import { shownOfCheck } from './checkOutput';
 import type { RecordedVerdict } from './tools/context';
 
 export function buildCleanCriticPrompt(input: {
@@ -44,8 +45,8 @@ export function buildCleanCriticPrompt(input: {
 export function checkResults(runs: ReadonlyArray<{ command: string; status: string; output: string; preExisting?: boolean }>): string[] {
   return runs.map((run) => {
     if (run.status !== 'failed') return `${run.command}: ${run.status}`;
-    const said = run.output.trim().slice(-CHECK_OUTPUT_CHARS);
-    return `${run.command}: failed${run.preExisting ? ', and it fails the same way without this change' : ''}${said ? `. The end of what it printed:\n${said}` : ''}`;
+    const said = shownOfCheck(run.output.trim(), true, undefined, CHECK_OUTPUT_CHARS);
+    return `${run.command}: failed${run.preExisting ? ', and it fails the same way without this change' : ''}${said ? `. What it printed about that:\n${said}` : ''}`;
   });
 }
 

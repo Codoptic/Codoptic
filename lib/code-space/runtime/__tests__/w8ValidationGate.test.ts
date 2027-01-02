@@ -109,6 +109,29 @@ describe('a slow suite that still prints is not called hung (F12)', () => {
   });
 });
 
+describe('a suite that is silent and idle is stopped before its time limit', () => {
+  it('names the test file that never exits, and keeps what it printed', async () => {
+    const root = await project({
+      'test/quick.test.js': "require('node:test')('adds', () => {});\n",
+      'test/server.test.js': "require('node:test')('answers', () => {});\nrequire('node:http').createServer().listen(0, '127.0.0.1');\n",
+    });
+    const runner = new ValidationRunner(new TerminalRunner(), { silenceMs: 60_000, ceilingMs: 60_000, idleMs: 2_000 });
+    const command: TerminalCommand = { kind: 'test', command: process.execPath, args: ['--test', 'test/quick.test.js', 'test/server.test.js'], cwd: root, reason: 'x', timeoutMs: 50_000 };
+    const started = Date.now();
+    const [result] = await runner.runValidationCommands(root, 'run-idle', [command]);
+    expect(Date.now() - started).toBeLessThan(40_000);
+    expect(result?.status).toBe('failed');
+    expect(result?.output).toMatch(/Hung: printed nothing for .*Still running when it was stopped: \S*test\/server\.test\.js\./);
+    expect(result?.output).not.toContain('quick.test.js,');
+  }, 60_000);
+
+  it('leaves a silent suite that is working alone', async () => {
+    const runner = new ValidationRunner(new TerminalRunner(), { silenceMs: 60_000, ceilingMs: 60_000, idleMs: 1_500 });
+    const [result] = await runner.runValidationCommands(os.tmpdir(), 'run-busy', [node('const end = Date.now() + 5000; while (Date.now() < end); console.log("12 passed")')]);
+    expect(result?.status).toBe('passed');
+  }, 30_000);
+});
+
 describe('checks are found in nested Python folders and a missing toolchain is named (F13)', () => {
   it('checks a Python package in a folder below the root', async () => {
     const root = await project({ 'backend/pyproject.toml': '[project]\nname = "api"\n', 'backend/app.py': 'x = 1\n' });

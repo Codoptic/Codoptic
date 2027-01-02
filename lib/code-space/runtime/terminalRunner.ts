@@ -108,10 +108,10 @@ export function stripAnsi(text: string): string {
 const ORPHAN_PIPE_GRACE_MS = 500;
 
 /** A silent command whose processes use at least this share of one processor is working, not waiting for a visitor. */
-const WORKING_CPU_SHARE = 0.05;
+export const WORKING_CPU_SHARE = 0.05;
 
 /** Processor time used so far by a command and everything it started, in seconds. Undefined when it cannot be read. */
-function groupCpuSeconds(pid: number | undefined): Promise<number | undefined> {
+export function groupCpuSeconds(pid: number | undefined): Promise<number | undefined> {
   if (!pid || process.platform === 'win32') return Promise.resolve(undefined);
   return new Promise((resolve) => {
     execFile('ps', ['-axo', 'pgid=,time='], { timeout: 5_000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {

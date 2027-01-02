@@ -21,6 +21,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { ranNoTests, testsFailedInOutput } from './checkCommands';
+import { failureLines } from './checkOutput';
 import type { LedgerEntry } from './tools/context';
 import type { TerminalCommand } from './terminalPolicy';
 import type { ValidationRunResult } from './validationRunner';
@@ -80,31 +81,15 @@ export async function changedOnlyDocumentation(root: string, ledgerPaths: string
   return changed === null || changed.every(isNonCode);
 }
 
-/** Lines that report a failure, with numbers, times and hashes normalised, counted: a second copy of an old error is a new failure. */
-export function failureLines(output: string): Map<string, number> {
-  const lines = new Map<string, number>();
-  for (const raw of output.split(/\r?\n/)) {
-    const line = raw.replace(/\x1b\[[0-9;]*m/g, '').trim();
-    if (!line || !/\b(?:error|errors|fail|failed|failure|failing|exception|not ok|assert(?:ion)?)\b|[✗×✘]/i.test(line)) continue;
-    const key = line
-      .toLowerCase()
-      .replace(/\b[0-9a-f]{7,}\b/g, '#')
-      .replace(/\d+(?:\.\d+)?\s*(?:ms|s|m)\b/g, '#t')
-      .replace(/\d+/g, '#')
-      .replace(/\s+/g, ' ');
-    lines.set(key, (lines.get(key) ?? 0) + 1);
-  }
-  return lines;
-}
-
 /**
  * The run's failure is pre-existing when the baseline failed too, the run's output has at least one failure line, and none of
  * its failure lines occurs more often than in the baseline. Anything else stays the run's own.
  */
 export function sameFailureAsBaseline(run: ValidationRunResult, baseline: ValidationRunResult): boolean {
   if (baseline.status !== 'failed') return false;
-  const before = failureLines(baseline.output || '');
-  const after = failureLines(run.output || '');
+  // From the whole outputs: compared by what is shown of them, a new failure past the cut read as the old one.
+  const before = baseline.failureKeys ? new Map(baseline.failureKeys) : failureLines(baseline.output || '');
+  const after = run.failureKeys ? new Map(run.failureKeys) : failureLines(run.output || '');
   if (!after.size) return false;
   for (const [line, count] of after) if (count > (before.get(line) ?? 0)) return false;
   return true;

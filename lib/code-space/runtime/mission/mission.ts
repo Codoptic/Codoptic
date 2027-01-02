@@ -19,7 +19,8 @@ import { ValidationRunner, type ValidationRunResult } from '../validationRunner'
 import { MISSION_DIR, missionFileName, readMission, renderMission, type GoalMission, type MissionCheck, type MissionItem } from './document';
 
 const CHECK_LIMIT_MS = 10 * 60_000;
-const OUTPUT_CHARS = 2_500;
+/** As much as is kept of a check that failed (checkOutput.ts), with its first line. */
+const OUTPUT_CHARS = 4_500;
 const ROUNDS_KEPT = 200;
 const MAX_CHECKS = 20;
 const FREEZE_MAX = 200_000;

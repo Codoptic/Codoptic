@@ -31,7 +31,7 @@ export interface RepairRunParams {
 /** Why the repair loop stopped while something still failed, for the run record. */
 export type RepairStopReason = 'declined' | 'no-change' | 'returned-to-earlier-code' | 'repeated-failure' | 'attempt-ceiling' | 'budget' | 'cancelled';
 
-const MAX_FEEDBACK_OUTPUT = 4000;
+const MAX_FEEDBACK_OUTPUT = 4_500;
 
 /**
  * Real review/test/fix cycle. When validation fails, the failing command + output

@@ -6,12 +6,16 @@ import { TerminalRunner, type TerminalChunk, type TerminalRunResult } from './te
 import type { TerminalCommand } from './terminalPolicy';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
 import { MANUAL_REVIEW_COMMAND, SYNTAX_CHECK_COMMAND, testsFailedInOutput } from './checkCommands';
+import { SuiteWatch } from './suiteWatch';
+import { failureLines, MOST_FAILURE_KEYS, shownOfCheck } from './checkOutput';
 import { rerunFor, timedOutTestNames } from './flakyTests';
 
 /** The reason on a run of the tests related to the changed files. It runs first, and never stops the whole suite from running after it. */
 export const RELATED_TESTS_REASON = 'Tests related to the changed files run first.';
 /** A suite that prints nothing for this long is stopped as hung. One that keeps printing is never stopped by a clock. */
 const SUITE_SILENCE_MS = 4 * 60_000;
+/** A suite that prints nothing and uses no processor time for this long is stopped as hung, whatever its time limit. */
+const SUITE_IDLE_MS = 3 * 60_000;
 /** The most a suite may run, printing or not, before it is stopped. */
 const SUITE_CEILING_MS = 30 * 60_000;
 /** A related run goes first only when the last whole run of the same project and command took longer than this. */
@@ -70,6 +74,8 @@ export interface ValidationRunResult extends TerminalRunResult {
   preExisting?: boolean;
   /** What the command printed without this run's changes, when it failed then too, though not the same way. */
   outputBefore?: string;
+  /** The lines of the whole output that report a failure (failureLines), counted: what is shown of it leaves some out. */
+  failureKeys?: Array<[string, number]>;
   /** Test files that failed once and then passed, alone and in a second whole run. The person is told. */
   unsteady?: string[];
 }
@@ -248,7 +254,7 @@ async function moduleChecks(rootPath: string, changedPaths: string[]): Promise<T
 export class ValidationRunner {
   constructor(
     private readonly terminal = new TerminalRunner(),
-    private readonly limits: { silenceMs: number; ceilingMs: number } = { silenceMs: SUITE_SILENCE_MS, ceilingMs: SUITE_CEILING_MS },
+    private readonly limits: { silenceMs: number; ceilingMs: number; idleMs?: number } = { silenceMs: SUITE_SILENCE_MS, ceilingMs: SUITE_CEILING_MS },
   ) {}
 
   async detectValidationCommands(rootPath: string, changedPaths: string[] = []): Promise<TerminalCommand[]> {
@@ -307,7 +313,7 @@ export class ValidationRunner {
 
   /**
    * Runs a test command. At its time limit it is not stopped while it still prints: it is stopped after `silenceMs` without output,
-   * or at `ceilingMs` in all. A stop for silence is reported as a hang, and named.
+   * or at `ceilingMs` in all. One that is silent and idle is stopped sooner (suiteWatch.ts). Either stop is reported as a hang, and named.
    */
   private async runSuite(command: TerminalCommand, rootPath: string, onChunk: (chunk: TerminalChunk) => void | Promise<void>, signal?: AbortSignal): Promise<TerminalRunResult> {
     const stop = new AbortController();
@@ -315,6 +321,12 @@ export class ValidationRunner {
     let lastOutputAt = Date.now();
     let hung = false;
     let watch: NodeJS.Timeout | undefined;
+    const hang = () => {
+      hung = true;
+      stop.abort();
+    };
+    const idleMs = this.limits.idleMs ?? SUITE_IDLE_MS;
+    const idle = new SuiteWatch(idleMs, command.cwd ?? rootPath, hang);
     let finish!: (result: TerminalRunResult) => void;
     const finished = new Promise<TerminalRunResult>((resolve) => (finish = resolve));
     const first = await this.terminal.runStreaming(
@@ -322,30 +334,33 @@ export class ValidationRunner {
       rootPath,
       (chunk) => {
         lastOutputAt = Date.now();
+        idle.printed();
         return onChunk(chunk);
       },
       linked,
       {
+        onSpawn: (pid) => idle.started(pid),
         detachOnTimeout: {
           maxTotalMs: this.limits.ceilingMs,
           onDetach: () => {
             watch = setInterval(() => {
-              if (Date.now() - lastOutputAt < this.limits.silenceMs) return;
-              hung = true;
-              stop.abort();
+              if (hung || Date.now() - lastOutputAt < this.limits.silenceMs) return;
+              void idle.nameRunning().finally(hang);
+              clearInterval(watch);
             }, Math.max(50, Math.floor(this.limits.silenceMs / 4)));
           },
           onFinish: (result) => finish(result),
         },
       },
     );
-    if (!first.detached) return first;
-    const result = await finished;
+    const result = first.detached ? await finished : first;
     if (watch) clearInterval(watch);
+    idle.stop();
     if (!hung) return result;
     const named = timedOutTestNames(result.output);
-    const minutes = Math.round(this.limits.silenceMs / 60_000);
-    return { ...result, status: 'failed', output: `${result.output}\n[Hung: printed nothing for ${minutes} minutes.${named.length ? ` Named by the output: ${named.join('; ')}.` : ''}]` };
+    const minutes = Math.round((Date.now() - lastOutputAt) / 60_000);
+    const going = idle.stillRunning.length ? ` Still running when it was stopped: ${idle.stillRunning.join(', ')}. A test file that ends but does not exit has often left a server, a timer or a connection open.` : '';
+    return { ...result, status: 'failed', output: `${result.output}\n[Hung: printed nothing for ${minutes} minutes.${named.length ? ` Named by the output: ${named.join('; ')}.` : ''}${going}]` };
   }
 
   async runValidationCommands(
@@ -390,7 +405,7 @@ export class ValidationRunner {
         content: result.output,
         summary: `${result.command}: ${result.status}`,
       });
-      const validationResult = { ...result, kind: command.kind, artifact, output: truncateVisibleOutput(result.output) };
+      const validationResult = { ...result, kind: command.kind, artifact, output: shownOfCheck(result.output, result.status === 'failed' || testsFailedInOutput(result.output), artifact.artifactId), ...(result.status === 'failed' ? { failureKeys: Array.from(failureLines(result.output)).slice(0, MOST_FAILURE_KEYS) } : {}) };
       results.push(validationResult);
       await callbacks.onResult?.(validationResult);
       if (signal?.aborted) break;
@@ -479,10 +494,6 @@ export function documentedCheckCommands(markdown: string): string[][] {
     found.push(line.split(/\s+/));
   }
   return found;
-}
-
-function truncateVisibleOutput(output: string): string {
-  return output.length > 1200 ? `${output.slice(0, 1200)}\n…\n[Full output stored as artifact]` : output;
 }
 
 /** The runner's command for the tests related to changed files, when the package has one installed: vitest or jest. */
