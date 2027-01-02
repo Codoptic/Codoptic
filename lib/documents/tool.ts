@@ -8,7 +8,8 @@
  */
 import { previewFolder, sidecarPath } from './sidecar';
 import path from 'node:path';
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
 import { createDocument, changePage, checkDocument, validateDocument, MIME, type FileKind } from './index';
 import { drawPages } from './pagePictures';
 import { lookAtPicture, lookFindings, type LookFinding } from './look';
@@ -236,16 +237,21 @@ async function lookAt(file: string, docKind: string, expectedPages: number, fold
  * The files made in one run, by name. A model that sends its document again to fix it means the same file, so the new one takes the
  * draft's place: a four-page report asked for once left seven files in the folder (31 Dec 2026).
  */
-export type Drafts = Map<string, { path: string; changed: number; checked?: boolean }>;
+export type Drafts = Map<string, { path: string; content: string; checked?: boolean }>;
 
 const draftKey = (name: string) => name.toLowerCase().replace(/\.(docx|pptx|xlsx|pdf)$/, '').replace(/[^\p{L}\p{N}]+/gu, '');
+
+/**
+ * What a file holds, to tell whether somebody changed it. Its modified time is not enough: an edit saved in the same few milliseconds, or
+ * by a program that puts the old time back, looked untouched and was replaced.
+ */
+const contentMark = async (file: string): Promise<string> => createHash('sha256').update(await readFile(file)).digest('hex');
 
 /** The draft this name would replace: only a file this same run made, and only while nobody has changed it since. */
 async function draftOf(drafts: Drafts | undefined, name: string): Promise<string | undefined> {
   const draft = drafts?.get(draftKey(name));
   if (!draft) return undefined;
-  const now = await stat(draft.path).catch(() => undefined);
-  return now?.mtimeMs === draft.changed ? draft.path : undefined;
+  return (await contentMark(draft.path).catch(() => undefined)) === draft.content ? draft.path : undefined;
 }
 
 /** Runs one action. `folder` is where new files go; a change only touches a file that already sits in it. */
@@ -294,14 +300,14 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
       const extra = result.report ? ` Fix these and try again: ${result.report.findings.map((f) => `${f.where}: ${f.detail}`).join('; ')}` : '';
       return fail(`The file was not made. ${(result.errors ?? []).join('; ')}${extra}`);
     }
-    const changed = (await stat(result.path)).mtimeMs;
+    const content = await contentMark(result.path);
     const claiming = claimsInBackground(model.value, given, options);
     // A recipe's sections flow on shared pages as the engine decides, so the model's section count is not a page count.
     const isRecipe = typeof model.value === 'object' && model.value !== null && 'recipe' in model.value;
     const expected = isRecipe ? 0 : result.report?.numbers.pages ?? 1;
     const seen = await lookAt(result.path, String((model.value as { kind?: unknown }).kind), expected, folder, look, result.path, looked);
     const figures = figureGate(model.value, given, firstTry, undefined, await claiming);
-    if (drafts) drafts.set(draftKey(name), { path: result.path, changed, checked: drafts.get(draftKey(name))?.checked === true || figures.note !== '' });
+    if (drafts) drafts.set(draftKey(name), { path: result.path, content, checked: drafts.get(draftKey(name))?.checked === true || figures.note !== '' });
     // Only a Word report has a page count to reach, and a deck a slide count; a sheet or a flyer never gets this sentence.
     const docKind = isRecipe ? undefined : (model.value as { kind?: unknown }).kind;
     const words = given?.person ?? '';
@@ -336,7 +342,7 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const given = options.given?.();
     const firstTry = draft?.checked !== true;
     const claiming = claimsInBackground(madeNow ?? { pages: [replacement] }, given, options);
-    const changed = (await stat(file)).mtimeMs;
+    const content = await contentMark(file);
     const looks = await looksSoFar(file);
     const pages = (await readFile(sidecarPath(result.path!, 'model'), 'utf8').then((t) => (JSON.parse(t) as { pages?: unknown[] }).pages?.length ?? 1, () => 1));
     const seen = await lookAt(result.path, await docKindOf(file), pages, folder, look, file, looks);
@@ -345,7 +351,7 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
       ? figureGate(madeNow, given, firstTry, undefined, claims)
       : figureGate({ pages: [replacement] }, given, firstTry, pageNumber, claims);
     if (draft && draft.path === file) {
-      draft.changed = changed;
+      draft.content = content;
       draft.checked = draft.checked === true || figures.note !== '';
     }
     return { text: `Changed page ${pageNumber} of ${path.basename(result.path)}. ${seen.text}${figures.note ? ` ${figures.note}` : ''}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files, ...(options.given ? { unsourced: { file: path.basename(result.path), open: figures.unsourced } } : {}) };

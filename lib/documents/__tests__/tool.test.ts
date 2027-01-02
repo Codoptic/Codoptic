@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { runMakeDocument, type PageLook, type Drafts } from '../tool';
@@ -166,8 +167,15 @@ describe('make_document', () => {
     expect(again.files?.[0]?.name).toBe('garden_report.docx');
     expect(again.text).toContain('in place of the draft');
     expect((await readdir(folder)).filter((f) => f.endsWith('.docx'))).toEqual(['garden_report.docx']);
-    await writeFile(path.join(folder, 'garden_report.docx'), 'the person saved their own words');
+    const file = path.join(folder, 'garden_report.docx');
+    const clock = path.join(folder, 'clock');
+    execFileSync('cp', ['-p', file, clock]);
+    await writeFile(file, 'the person saved their own words');
+    // A program that puts the old time back: the words differ all the same.
+    execFileSync('touch', ['-r', clock, file]);
+    expect((await stat(file)).mtimeMs).toBe((await stat(clock)).mtimeMs);
     const after = await make('garden_report');
+    expect(await readFile(file, 'utf8')).toBe('the person saved their own words');
     expect(after.files?.[0]?.name).toBe('garden_report (2).docx');
     // Another run knows nothing of these drafts, so it never replaces them.
     const other = await runMakeDocument({ action: 'create', name: 'garden_report', document: plan }, folder, nothingDrawn, new Map());
