@@ -1,5 +1,6 @@
 import { DISK_SEARCH_HELD, leftTheProject, outsideNote, searchesWholeDisk } from './lostHelper';
 import { takenOutMessage } from '../othersWork';
+import { unreadableCommand } from '../unreadableCommand';
 import { commandEnded, commandStarted } from '../run/commandBusy';
 import { ensureRunTempDir } from '../runTempDir';
 import { recordShellChanges, snapshotBeforeShell } from '../shellChanges';
@@ -473,6 +474,8 @@ async function runCommandNow(
       recoverable: true,
     };
   }
+  const unreadable = shellDecision.verdict === 'ask' ? await unreadableCommand(line, agentShell()) : null;
+  if (unreadable) return { content: unreadable, isError: true, recoverable: true };
   const nowhere = missingFolder(line);
   if (nowhere) return { content: `Command not run: there is no folder ${nowhere} here. The project is ${ctx.root}, and commands already start there, so leave the cd out.`, isError: true, recoverable: true };
   // An approved server whose tools are offered is called through them, not started by hand (live probe P37).
