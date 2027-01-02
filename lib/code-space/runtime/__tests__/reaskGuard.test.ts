@@ -51,7 +51,7 @@ function context(): CodeAgentContext {
   } as unknown as CodeAgentContext;
 }
 
-async function run(withEarlierAsk: boolean): Promise<{ results: string[]; ctx: CodeAgentContext }> {
+async function run(withEarlierAsk: boolean, request = 'Cache it in Redis, not in memory.'): Promise<{ results: string[]; ctx: CodeAgentContext }> {
   let call = 0;
   mockedTurn.mockImplementation(async () => {
     call += 1;
@@ -67,10 +67,10 @@ async function run(withEarlierAsk: boolean): Promise<{ results: string[]; ctx: C
     ]);
     loop.appendUserMessage('Cache it in Redis, not in memory.');
   } else {
-    loop.seed('System contract.', 'Task: Cache it in Redis, not in memory.');
+    loop.seed('System contract.', `Task: ${request}`);
   }
   const ctx = context();
-  await loop.run(ctx, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 10), task: 'Cache it in Redis, not in memory.' });
+  await loop.run(ctx, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 10), task: request });
   const results = loop.messages.filter((message) => message.role === 'tool').flatMap((message) => message.toolResults ?? []).map((result) => result.content);
   return { results, ctx };
 }
@@ -94,11 +94,17 @@ describe('asking again after the person answered', () => {
   });
 
   it('holds the first question once against the person’s own message, then lets it through', async () => {
-    const { results, ctx } = await run(false);
+    const { results, ctx } = await run(false, 'Cache getWeather in Redis, not in memory.');
     const held = results.filter((text) => text.includes('Not asked yet'));
     expect(held).toHaveLength(1);
-    expect(held[0]).toContain('Cache it in Redis, not in memory.');
+    expect(held[0]).toContain('Cache getWeather in Redis, not in memory.');
     expect(results.join('\n')).not.toMatch(/already answered/);
+    expect(ctx.planClarification?.questions).toHaveLength(1);
+  });
+
+  it('puts a question to the person at once when nothing in their message could answer it', async () => {
+    const { results, ctx } = await run(false);
+    expect(results.join('\n')).not.toMatch(/Not asked yet/);
     expect(ctx.planClarification?.questions).toHaveLength(1);
   });
 

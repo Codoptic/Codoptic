@@ -244,7 +244,7 @@ describe('AgentRuntime workflow contracts', () => {
       autonomy: 'auto_safe_tools' as const,
       attachments: [],
     };
-    // The first ask is held once against the person's message, so the model asks again.
+    // Nothing in these two words answers the question, so it goes straight to the person.
     const ask = turn({
       toolCalls: [{
         id: 'q1',
@@ -252,11 +252,12 @@ describe('AgentRuntime workflow contracts', () => {
         input: { questions: [{ question: 'Which cache store?', header: 'Cache', options: [{ label: 'In memory' }, { label: 'Redis' }] }] },
       }],
     });
-    mockedTurn.mockResolvedValueOnce(ask).mockResolvedValueOnce(ask);
+    mockedTurn.mockResolvedValueOnce(ask);
     const events: AgentSSEEvent[] = [];
     await new AgentRuntime().run({ ...base, messages: [{ role: 'user', content: 'Add caching.' }] }, (event) => {
       events.push(event);
     });
+    expect(mockedTurn.mock.calls).toHaveLength(1);
     expect(events.some((event) => event.type === 'clarifying_questions_created')).toBe(true);
     expect(events.find((event) => event.type === 'agent_done')).toBeTruthy();
 
@@ -394,7 +395,6 @@ describe('AgentRuntime workflow contracts', () => {
     mockedTurn
       .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't1', name: 'read_file', input: { path: 'app.ts' } }] }))
       .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't2', name: 'ask_clarifying_questions', input: { questions: [{ question: 'Should this refactor preserve the exported run API or introduce a new runtime entrypoint?', rationale: 'The selected boundary changes whether callers keep importing run or migrate to a new module.', options: [{ label: 'Preserve run API', description: 'Keep the existing exported function as the public boundary.' }, { label: 'New entrypoint', description: 'Introduce a replacement runtime boundary and plan caller migration.' }] }] } }] }))
-      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't3', name: 'ask_clarifying_questions', input: { questions: [{ question: 'Should this refactor preserve the exported run API or introduce a new runtime entrypoint?', rationale: 'The selected boundary changes whether callers keep importing run or migrate to a new module.', options: [{ label: 'Preserve run API', description: 'Keep the existing exported function as the public boundary.' }, { label: 'New entrypoint', description: 'Introduce a replacement runtime boundary and plan caller migration.' }] }] } }] }))
       .mockResolvedValueOnce(turn({ stopReason: 'end_turn', toolCalls: [] }));
 
     const events: AgentSSEEvent[] = [];
@@ -421,7 +421,7 @@ describe('AgentRuntime workflow contracts', () => {
     expect(clarify && clarify.type === 'clarifying_questions_created' ? clarify.questions[0]?.question : '').toMatch(/run API|entrypoint/i);
     expect(events.some((event) => event.type === 'plan_markdown_created')).toBe(false);
     // The run pauses as soon as questions are asked: no further model call (H10).
-    expect(mockedTurn.mock.calls.length).toBe(3);
+    expect(mockedTurn.mock.calls.length).toBe(2);
     expect(events.some((event) => event.type === 'structured_event' && event.event.type === 'file.read')).toBe(true);
   }, 60_000);
 

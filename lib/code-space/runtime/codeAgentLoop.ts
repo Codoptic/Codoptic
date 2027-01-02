@@ -60,6 +60,7 @@ import { refreshRunSkills } from './skillLoader';
 import { InstructionLoader } from './instructionLoader';
 import { ASK_MODE_TOOL_SPECS, personWrote, resolveToolAlias } from './toolExecutor';
 import { personsWords } from '@/lib/code-space/clarificationAnswers';
+import { couldSettle } from './questionCheck';
 import { isMarkdownPath, outlineNote, repeatedHeadingsNote } from './markdownOutline';
 import { takeCompactRequest } from './contextControl';
 import { rerunDeclaredReproduction } from './reproductionRerun';
@@ -2546,7 +2547,7 @@ export class CodeAgentLoop {
         isError: true,
         recoverable: true,
       };
-    } else if (call.name === 'ask_clarifying_questions' && this.earlierAsks === 0 && !this.askChecked && opts.task) {
+    } else if (call.name === 'ask_clarifying_questions' && this.earlierAsks === 0 && !this.askChecked && opts.task && couldSettle(opts.task, call.input)) {
       // Once, before the person is interrupted. Live, 27 December 2026: told "a node:test file ... Do not ask me anything", the
       // planner asked which test runner to use, because a skill it had read said that choice is the person's.
       this.askChecked = true;
