@@ -20,18 +20,35 @@ export function isScriptPath(path: string): boolean {
   return SCRIPT_EXTENSIONS.has(path.split('.').pop()?.toLowerCase() ?? '');
 }
 
+const DECLARATIONS = /\.d\.(?:[^./]+\.)?[cm]?ts$/i;
+
+/**
+ * What the parser says about a file. A declaration file has no output to make, and transpileModule throws for one ("Debug Failure.
+ * Output generation failed"): a run that had installed a package with .d.ts files could never finish (2 January 2027). Those are parsed only.
+ */
+function parserDiagnostics(path: string, content: string): readonly ts.Diagnostic[] {
+  const parsed = () => (ts.createSourceFile(path, content, ts.ScriptTarget.ESNext) as ts.SourceFile & { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics ?? [];
+  if (DECLARATIONS.test(path)) return parsed();
+  try {
+    return ts.transpileModule(content, {
+      fileName: path,
+      reportDiagnostics: true,
+      compilerOptions: { target: ts.ScriptTarget.ESNext, jsx: ts.JsxEmit.Preserve, allowJs: true, isolatedModules: true, noResolve: true },
+    }).diagnostics ?? [];
+  } catch {
+    // A fault of the compiler is not a fault of the file, and must not end the edit or the run that asked.
+    return parsed();
+  }
+}
+
 export function scriptSyntaxIssues(path: string, content: string): SyntaxIssue[] {
-  const out = ts.transpileModule(content, {
-    fileName: path,
-    reportDiagnostics: true,
-    compilerOptions: { target: ts.ScriptTarget.ESNext, jsx: ts.JsxEmit.Preserve, allowJs: true, isolatedModules: true, noResolve: true },
-  });
+  const diagnostics = parserDiagnostics(path, content);
   const issues: SyntaxIssue[] = [];
-  if (!(out.diagnostics ?? []).some((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error)) {
+  if (!diagnostics.some((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error)) {
     const early = commonJsEarlyError(path, content);
     return early ? [early] : [];
   }
-  for (const diagnostic of out.diagnostics ?? []) {
+  for (const diagnostic of diagnostics) {
     if (diagnostic.category !== ts.DiagnosticCategory.Error || diagnostic.start === undefined) continue;
     const position = ts.getLineAndCharacterOfPosition(diagnostic.file ?? ts.createSourceFile(path, content, ts.ScriptTarget.ESNext), diagnostic.start);
     issues.push({

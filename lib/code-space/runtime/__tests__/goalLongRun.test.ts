@@ -125,6 +125,33 @@ describe('outage waiting is not working time (point 4)', () => {
     expect(end).toHaveBeenCalledTimes(1);
     expect(begin.mock.invocationCallOrder[0]!).toBeLessThan(end.mock.invocationCallOrder[0]!);
   });
+
+  it('gives up on the same fault of our own code though the model answers before it each time', async () => {
+    let calls = 0;
+    let answered = 0;
+    const broken = async (): Promise<string> => {
+      calls += 1;
+      answered = Date.now();
+      if (calls > 30) return 'never given up';
+      throw new Error('Debug Failure. Output generation failed');
+    };
+    const ctx = { runId: 'r', emit: vi.fn(async () => undefined), emitRuntime: vi.fn(async () => undefined) } as never;
+    await expect(throughOutages(broken, broken, () => 'stopped', ctx, { waitUnitMs: 1_000 / 60, lastReplyAt: () => answered })).rejects.toThrow('Output generation failed');
+    expect(calls).toBe(4);
+  });
+
+  it('still counts a refusal of the provider afresh once the model has answered', async () => {
+    let calls = 0;
+    let answered = 0;
+    const refused = async (): Promise<string> => {
+      calls += 1;
+      answered = Date.now();
+      if (calls > 8) return 'done';
+      throw Object.assign(new Error('bad request'), { status: 400 });
+    };
+    const ctx = { runId: 'r', emit: vi.fn(async () => undefined), emitRuntime: vi.fn(async () => undefined) } as never;
+    expect(await throughOutages(refused, refused, () => 'stopped', ctx, { waitUnitMs: 1, lastReplyAt: () => answered })).toBe('done');
+  });
 });
 
 describe('setting the same goal again (point 4)', () => {

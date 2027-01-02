@@ -146,7 +146,10 @@ export async function throughOutages<T>(work: () => Promise<T>, again: () => Pro
       // It worked for a while before this one, so it is a new outage, not the same one going on.
       // A step waits by itself for half an hour before it hands an outage over, so how long it took says nothing.
       const tookMin = (Date.now() - startedAt) / waitUnitMs;
-      if (lastReplyAt ? lastReplyAt() >= startedAt : tookMin > 10) {
+      // A fault of our own code comes after a reply each time, so a reply does not show that it is over: counted afresh, one was tried
+      // again every minute without end (2 January 2027). A failure of the provider carries a status or a kind that comes back.
+      const ours = !comesBack(error) && (error as { status?: number } | null)?.status === undefined;
+      if (ours || !lastReplyAt ? tookMin > 10 : lastReplyAt() >= startedAt) {
         failures = 0;
         others = 0;
         alike = 0;
