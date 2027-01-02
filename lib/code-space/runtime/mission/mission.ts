@@ -12,7 +12,7 @@ import { noChecksAsked } from '../independentTests/skipRule';
 import { listRepositoryFiles } from '../repoMap';
 import type { TerminalCommand } from '../terminalPolicy';
 import type { CodeAgentContext } from '../tools/context';
-import { markPreExistingFailures } from '../validationBaseline';
+import { markPreExistingFailures, NOT_FROM_THIS_RUN } from '../validationBaseline';
 import { projectStatePath } from '../../projectStateDir';
 import { copiesInUse, copySourcesForCheck, failureFromLeftOut, stoppedBySandbox } from './checkCopy';
 import { ValidationRunner, type ValidationRunResult } from '../validationRunner';
@@ -362,7 +362,9 @@ export class Mission {
         // The person asked for passing tests, so a failure that was there before counts too.
         failed.push(check.command);
         results.set(check.command, { at: Date.now(), result: 'failed' });
-        problems.push(`\`${check.command}\` fails${result.preExisting ? ', and it failed before this goal began too. Your words ask for it to pass' : ''}:\n${output}`);
+        // "Not caused by them" beside "your words ask for it to pass" read as permission to leave it: an agent that knew the fix reported it and stopped.
+        const said = output.replace(`${NOT_FROM_THIS_RUN}\n\n`, '');
+        problems.push(`\`${check.command}\` fails${result.preExisting ? '. It failed before this goal began too, and the request asks for it to pass, so fixing it is part of this goal' : ''}:\n${said}`);
       } else {
         results.set(check.command, { at: Date.now(), result: result.status === 'passed' ? 'passed' : 'not run' });
       }

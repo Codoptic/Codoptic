@@ -325,7 +325,10 @@ export class ValidationRunner {
     let lastOutputAt = Date.now();
     let hung = false;
     let watch: NodeJS.Timeout | undefined;
+    let silentMs = 0;
     const hang = () => {
+      // Taken now: a runner that is stopped prints its last words, and the note then said "for 0 minutes".
+      silentMs = Date.now() - lastOutputAt;
       hung = true;
       stop.abort();
     };
@@ -362,9 +365,9 @@ export class ValidationRunner {
     idle.stop();
     if (!hung) return result;
     const named = timedOutTestNames(result.output);
-    const minutes = Math.round((Date.now() - lastOutputAt) / 60_000);
+    const silent = silentMs < 90_000 ? `${Math.round(silentMs / 1_000)} seconds` : `${Math.round(silentMs / 60_000)} minutes`;
     const going = idle.stillRunning.length ? ` Still running when it was stopped: ${idle.stillRunning.join(', ')}. A test file that ends but does not exit has often left a server, a timer or a connection open.` : '';
-    return { ...result, status: 'failed', output: `${result.output}\n[Hung: printed nothing for ${minutes} minutes.${named.length ? ` Named by the output: ${named.join('; ')}.` : ''}${going}]` };
+    return { ...result, status: 'failed', output: `${result.output}\n[Hung: printed nothing for ${silent}.${named.length ? ` Named by the output: ${named.join('; ')}.` : ''}${going}]` };
   }
 
   async runValidationCommands(

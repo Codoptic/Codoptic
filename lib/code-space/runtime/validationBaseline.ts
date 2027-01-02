@@ -95,6 +95,9 @@ export function sameFailureAsBaseline(run: ValidationRunResult, baseline: Valida
   return true;
 }
 
+/** Put before the output of a failure that was there before the run. */
+export const NOT_FROM_THIS_RUN = "Fails the same way without this run's changes, so it is not caused by them.";
+
 type RunCommand = (command: TerminalCommand) => Promise<ValidationRunResult | undefined>;
 
 const JOURNAL_DIR = '.agent/baseline';
@@ -176,7 +179,7 @@ export async function markPreExistingFailures(input: {
       ...result,
       status: 'skipped',
       preExisting: true,
-      output: `Fails the same way without this run's changes, so it is not caused by them.\n\n${result.output ?? ''}`,
+      output: `${NOT_FROM_THIS_RUN}\n\n${result.output ?? ''}`,
     };
   });
 }

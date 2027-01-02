@@ -123,6 +123,8 @@ describe('a suite that is silent and idle is stopped before its time limit', () 
     expect(result?.status).toBe('failed');
     expect(result?.output).toMatch(/Hung: printed nothing for .*Still running when it was stopped: \S*test\/server\.test\.js\./);
     expect(result?.output).not.toContain('quick.test.js,');
+    // The runner prints once more when it is stopped; the silence before that is what counts.
+    expect(Number(/Hung: printed nothing for (\d+) seconds/.exec(result?.output ?? '')?.[1])).toBeGreaterThanOrEqual(2);
   }, 60_000);
 
   it("stops a goal's own check too, which runs as a shell command, and leaves a quiet wait alone", async () => {

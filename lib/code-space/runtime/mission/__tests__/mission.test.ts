@@ -215,7 +215,10 @@ describe('a mission', () => {
     const mission = await open(undefined, 'Make the tests pass.');
     const outcome = await mission.check('a');
     expect(outcome.failed).toEqual(['npm run test']);
-    expect(outcome.problem).toContain('Your words ask for it to pass');
+    expect(outcome.problem).toContain('the request asks for it to pass, so fixing it is part of this goal');
+    // Said beside it, "not caused by them" read as permission to leave it.
+    expect(outcome.problem).not.toContain('not caused by them');
+    expect(outcome.problem).toContain('error: boom');
     expect(outcome.excused).toEqual([]);
   });
 });
