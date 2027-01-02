@@ -125,6 +125,18 @@ describe('a suite that is silent and idle is stopped before its time limit', () 
     expect(result?.output).not.toContain('quick.test.js,');
   }, 60_000);
 
+  it("stops a goal's own check too, which runs as a shell command, and leaves a quiet wait alone", async () => {
+    const root = await project({ 'test/server.test.js': "require('node:test')('answers', () => {});\nrequire('node:http').createServer().listen(0, '127.0.0.1');\n" });
+    const runner = new ValidationRunner(new TerminalRunner(), { silenceMs: 60_000, ceilingMs: 60_000, idleMs: 2_000 });
+    const check = (line: string): TerminalCommand => ({ kind: 'script', command: 'bash', args: ['-c', line], cwd: root, reason: 'A check of the mission.', timeoutMs: 50_000 });
+    const [hung] = await runner.runValidationCommands(root, 'run-check', [check(`${JSON.stringify(process.execPath)} --test test/server.test.js`.replace(/^"(.*?)"/, '$1'))]);
+    expect(hung?.status).toBe('failed');
+    expect(hung?.output).toMatch(/Hung: .*test\/server\.test\.js\./);
+    // Waiting for a deploy or for CI prints nothing and uses no processor time either.
+    const [waited] = await runner.runValidationCommands(root, 'run-wait', [check('sleep 7')]);
+    expect(waited?.status).toBe('passed');
+  }, 90_000);
+
   it('leaves a silent suite that is working alone', async () => {
     const runner = new ValidationRunner(new TerminalRunner(), { silenceMs: 60_000, ceilingMs: 60_000, idleMs: 1_500 });
     const [result] = await runner.runValidationCommands(os.tmpdir(), 'run-busy', [node('const end = Date.now() + 5000; while (Date.now() < end); console.log("12 passed")')]);

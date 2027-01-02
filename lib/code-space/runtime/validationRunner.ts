@@ -5,7 +5,7 @@ import { pathExists } from './repoMap';
 import { TerminalRunner, type TerminalChunk, type TerminalRunResult } from './terminalRunner';
 import type { TerminalCommand } from './terminalPolicy';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
-import { MANUAL_REVIEW_COMMAND, SYNTAX_CHECK_COMMAND, testsFailedInOutput } from './checkCommands';
+import { isRecognisedCheckCommand, MANUAL_REVIEW_COMMAND, SYNTAX_CHECK_COMMAND, testsFailedInOutput } from './checkCommands';
 import { SuiteWatch } from './suiteWatch';
 import { failureLines, MOST_FAILURE_KEYS, shownOfCheck } from './checkOutput';
 import { rerunFor, timedOutTestNames } from './flakyTests';
@@ -251,6 +251,9 @@ async function moduleChecks(rootPath: string, changedPaths: string[]): Promise<T
   return commands;
 }
 
+/** The command as a person types it: a goal's checks run as `bash -c "npm test"`. */
+const asTyped = (command: TerminalCommand) => (command.command === 'bash' && command.args[0] === '-c' ? command.args[1] ?? '' : [command.command, ...command.args].join(' '));
+
 export class ValidationRunner {
   constructor(
     private readonly terminal = new TerminalRunner(),
@@ -314,8 +317,9 @@ export class ValidationRunner {
   /**
    * Runs a test command. At its time limit it is not stopped while it still prints: it is stopped after `silenceMs` without output,
    * or at `ceilingMs` in all. One that is silent and idle is stopped sooner (suiteWatch.ts). Either stop is reported as a hang, and named.
+   * With `pastLimit` false its time limit is the end, as for a goal's own checks: only the idle rule is added.
    */
-  private async runSuite(command: TerminalCommand, rootPath: string, onChunk: (chunk: TerminalChunk) => void | Promise<void>, signal?: AbortSignal): Promise<TerminalRunResult> {
+  private async runSuite(command: TerminalCommand, rootPath: string, onChunk: (chunk: TerminalChunk) => void | Promise<void>, signal?: AbortSignal, pastLimit = true): Promise<TerminalRunResult> {
     const stop = new AbortController();
     const linked = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
     let lastOutputAt = Date.now();
@@ -340,7 +344,7 @@ export class ValidationRunner {
       linked,
       {
         onSpawn: (pid) => idle.started(pid),
-        detachOnTimeout: {
+        detachOnTimeout: !pastLimit ? undefined : {
           maxTotalMs: this.limits.ceilingMs,
           onDetach: () => {
             watch = setInterval(() => {
@@ -395,7 +399,9 @@ export class ValidationRunner {
       await callbacks.onStart?.(command);
       const first = command.kind === 'test'
         ? await this.runSuite(command, rootPath, (chunk) => callbacks.onChunk?.(chunk, command), signal)
-        : await this.terminal.runStreaming(command, rootPath, (chunk) => callbacks.onChunk?.(chunk, command), signal);
+        : isRecognisedCheckCommand(asTyped(command))
+          ? await this.runSuite(command, rootPath, (chunk) => callbacks.onChunk?.(chunk, command), signal, false)
+          : await this.terminal.runStreaming(command, rootPath, (chunk) => callbacks.onChunk?.(chunk, command), signal);
       const result = command.kind === 'test' ? await this.settleTests(rootPath, command, first, signal) : first;
       if (command.kind === 'test' && command.reason === 'Automated tests are available.') lastSuiteMs.set(suiteKey(command.cwd ?? rootPath, command.command, command.args), result.durationMs);
       const artifact = await writeAgentArtifact({
