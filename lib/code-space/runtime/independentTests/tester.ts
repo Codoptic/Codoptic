@@ -8,7 +8,7 @@ import { COMMON_JS_NOTE, interfacesFor } from './publicInterface';
 import { PROGRAMS_MARK } from './programs';
 import { soonest } from './soonest';
 import { counted, timed, type CheckClock } from './checkClock';
-import { mended, misuseIn, findBench, probeFile, runProbe, showImport, usesProject, withBench, type TestBench } from './testBench';
+import { bothEnds, mended, misuseIn, findBench, probeFile, runProbe, showImport, usesProject, withBench, type TestBench } from './testBench';
 import { ownWording, standsIn } from './standIns';
 
 /**
@@ -232,7 +232,7 @@ const RESTS_SYSTEM = `A person asked for software. It was built, and a reviewer 
  * are enough, and the point then stays open rather than being dropped.
  */
 async function leftOpen(input: Ask, about: { request: string; point: Point; probe: string; shown: string; why: string }): Promise<boolean> {
-  const content = `The request:\n${about.request}\n\nThe words of the request the reviewer goes by:\n${about.point.asked}\n\nWhat was called:\n${about.probe}\n\nWhat it gives:\n${about.shown.slice(0, 4_000)}\n\nWhat the reviewer says is wrong:\n${about.why}`;
+  const content = `The request:\n${about.request}\n\nThe words of the request the reviewer goes by:\n${about.point.asked}\n\nWhat was called:\n${about.probe}\n\nWhat it gives:\n${bothEnds(about.shown, 4_000)}\n\nWhat the reviewer says is wrong:\n${about.why}`;
   const answers = await Promise.all([0, 1, 2].map(() => ask(input, RESTS_SYSTEM, content, RESTS_TOOL, (row) => (typeof row.left_open === 'boolean' ? { open: row.left_open } : null))));
   return answers.filter((answer) => answer?.open === true).length >= 2;
 }
@@ -654,7 +654,7 @@ interface Shown { request: string; interfaces: string; point: Point; probe: stri
 const OWN_PROCESS = '\n\nA fact about this probe: each run of a program starts afresh, in a process of its own. What the probe did by calling functions is not in it, and neither is what an earlier run held in memory. That the program does not show such things is no fault, unless the request says they are saved.';
 
 function whatHappened({ request, interfaces, point, probe, shown }: Shown): string {
-  const seen = shown.length <= READ_CHARS ? shown : `${shown.slice(0, READ_CHARS)}\n[${shown.length - READ_CHARS} more characters are not shown]`;
+  const seen = bothEnds(shown, READ_CHARS);
   return `The request:\n${request}\n\nThe public interface:\n${interfaces}\n\nThe point:\n${forReader(point)}\n\nThe probe:\n${probe}\n\nWhat the code gave back:\n${seen}${probe.match(RUNS_A_PROGRAM) ? OWN_PROCESS : ''}`;
 }
 
@@ -1218,7 +1218,7 @@ export async function testIndependently(input: TesterInput): Promise<Independent
       }
       // The request leaves this demand to a comment, so it does ask for it.
       if (fault.point.asked && !saidIn(request, fault.point.asked)) return;
-      const asked = await ask(input, ASKED_SYSTEM, `The request:\n${request}\n\nThe demand being checked:\n${fault.point.requirement}\n\nWhat was called:\n${fault.probe}\n\nWhat it gives, now and before the work:\n${fault.shown.slice(0, 4_000)}\n\nWhat the reviewer says is wrong:\n${fault.why}`, ASKED_TOOL, (row) => (typeof row.asked === 'boolean' ? { asked: row.asked && saidIn(request, text(row.words)) } : null));
+      const asked = await ask(input, ASKED_SYSTEM, `The request:\n${request}\n\nThe demand being checked:\n${fault.point.requirement}\n\nWhat was called:\n${fault.probe}\n\nWhat it gives, now and before the work:\n${bothEnds(fault.shown, 4_000)}\n\nWhat the reviewer says is wrong:\n${fault.why}`, ASKED_TOOL, (row) => (typeof row.asked === 'boolean' ? { asked: row.asked && saidIn(request, text(row.words)) } : null));
       const old = asked?.asked ? oldCodeFor(fault.probe, input.changed, input.before) : '';
       const after = old ? await ask(input, AFTER_EDIT_SYSTEM, `The code as it was:\n${old}\n\nThe request:\n${request}\n\nThe call:\n${fault.probe}\n\nWhat it gives now:\n${fault.shown.slice(0, 4_000)}`, AFTER_EDIT_TOOL, (row) => (typeof row.same === 'boolean' ? { same: row.same } : null)) : null;
       if (!asked?.asked || after?.same) faults.splice(faults.indexOf(fault), 1);

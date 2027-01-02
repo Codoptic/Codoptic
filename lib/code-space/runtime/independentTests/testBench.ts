@@ -215,6 +215,11 @@ export const showImport = (bench: TestBench) => (bench.kind === 'go' ? '' : benc
 // Every call shown is kept, under the call as it was written. Only the last one was: a probe of 6.74 and 6.76 left "7", which was
 // read as the answer for 6.74, and a rebuild that was right was sent back for it (28 Dec 2026).
 // JSON leaves a function out, so a probe that showed the exports of a module gave {} and they were called missing (2 January 2027).
+/** Said where output was shortened. Without the second sentence, what was left out read as missing from the work. */
+const NOT_SHOWN = 'more characters are not shown here. What is not seen in this output may be in them.';
+/** The start and the end of a long output, with what was left out between them counted. */
+export const bothEnds = (text: string, most: number): string => (text.length <= most ? text : `${text.slice(0, most * 0.4)}\n[${text.length - most} ${NOT_SHOWN}]\n${text.slice(text.length - most * 0.6)}`);
+
 const SHOW_SCRIPT = `${PORTS_SCRIPT}import { constants, cpSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import * as path from 'node:path';
@@ -224,7 +229,8 @@ const text = (value) => typeof value === 'string' ? value : value instanceof Uin
 const PROGRAM_LIMIT_MS = 20000;
 const PROGRAM_CHARS = 20000;
 const MOST_FILES = 20000;
-const cut = (text, most) => text.length > most ? text.slice(0, most) + '\\n[' + (text.length - most) + ' more characters are not shown]' : text;
+// Both ends are kept: a test run prints the newest tests and the counts last. Two hundred older tests filled the first part, and the new ones were called missing.
+const cut = (text, most) => text.length > most ? text.slice(0, most * 0.4) + '\\n[' + (text.length - most) + ' ${NOT_SHOWN}]\\n' + text.slice(text.length - most * 0.6) : text;
 const LEFT_BEHIND = new Set(['.git', '.agent', '.next', '.venv', 'venv', '__pycache__']);
 let copy;
 function projectCopy() {
@@ -332,7 +338,7 @@ def _cut(text, most=20000):
     if isinstance(text, bytes):
         text = text.decode('utf-8', 'replace')
     text = text or ''
-    return text if len(text) <= most else text[:most] + '\\n[' + str(len(text) - most) + ' more characters are not shown]'
+    return text if len(text) <= most else text[:most * 2 // 5] + '\\n[' + str(len(text) - most) + ' ${NOT_SHOWN}]\\n' + text[-(most * 3 // 5):]
 _seen = [0]
 def _skip(folder, names):
     _seen[0] += len(names)

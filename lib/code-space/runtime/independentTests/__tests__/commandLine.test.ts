@@ -133,12 +133,16 @@ describe('a probe that runs a command-line program', () => {
   }, 90_000);
 
   it('keeps a program that prints a lot to a fixed amount, and says how much was left out', async () => {
-    await project("console.log('x'.repeat(1_000_000));\n");
+    await project("console.log('first ' + 'x'.repeat(1_000_000) + ' last');\n");
     const bench = nodeBench();
     await withBench(root, bench, async () => {
       const shown = JSON.parse((await runProbe(root, bench, 'P1', PROBE, undefined, terminal)).shown!) as { stdout: string };
       expect(shown.stdout.length).toBeLessThan(25_000);
       expect(shown.stdout).toContain('more characters are not shown');
+      // A test run prints its newest tests and its counts last: cut at the end, they read as missing.
+      expect(shown.stdout).toMatch(/^first x/);
+      expect(shown.stdout).toMatch(/x last\s*$/);
+      expect(shown.stdout).toContain('What is not seen in this output may be in them.');
     });
   }, 60_000);
 
