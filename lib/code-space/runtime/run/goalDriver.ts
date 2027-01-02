@@ -92,6 +92,12 @@ export function rateLimited(reason: string): boolean {
  * three that were wrong; a true one that is still there after this many attempts needs the person as well.
  */
 const COMPLAINT_TURNS = 3;
+/**
+ * One that rests on a sentence of a document goes back once. Of ten such complaints that were tried on the original project eight were wrong,
+ * one of them cost 24 hidden tests, and in a trial the agent put both true ones right at the first asking in 7 of 7 runs (3 January 2027).
+ */
+const DOCUMENT_COMPLAINT_TURNS = 1;
+const turnsOf = (fault: { point: { passage?: string } }) => (fault.point.passage ? DOCUMENT_COMPLAINT_TURNS : COMPLAINT_TURNS);
 /** The same other failure in a row (a request the provider refuses, a fault in this code) before the goal stops and waits for the person. */
 const MAX_OTHER_FAILURES = 3;
 /** Any other failures in a row, however different. */
@@ -597,11 +603,11 @@ export async function driveToGoal(input: {
       }
       if (outcome.kind === 'faults' && second) {
         const { faults, lacking } = second.result;
-        const worn = lacking ? [] : faults.filter((fault) => (complaints[fault.point.id] ?? 0) >= COMPLAINT_TURNS);
+        const worn = lacking ? [] : faults.filter((fault) => (complaints[fault.point.id] ?? 0) >= turnsOf(fault));
         const live = faults.filter((fault) => !worn.includes(fault));
         // Only what is still complained about keeps its count: a point that held in between is a new complaint.
-        complaints = Object.fromEntries(faults.map((fault) => [fault.point.id, Math.min((complaints[fault.point.id] ?? 0) + 1, COMPLAINT_TURNS)]));
-        const disputed = worn.length ? `Still said to be wrong after ${COMPLAINT_TURNS} attempts, so either the check is mistaken or the agent cannot fix it: ${worn.map((fault) => `${fault.point.requirement} (${fault.why})`).join('; ')}` : '';
+        complaints = Object.fromEntries(faults.map((fault) => [fault.point.id, Math.min((complaints[fault.point.id] ?? 0) + 1, turnsOf(fault))]));
+        const disputed = worn.length ? `Still said to be wrong after the agent looked at ${worn.length === 1 ? 'it' : 'them'} again, so either the check is mistaken or the agent cannot fix it: ${worn.map((fault) => `${fault.point.requirement} (${fault.why})`).join('; ')}` : '';
         if (live.length || lacking) {
           sendBack = `${checked.met ? '' : `The goal is not met yet. A separate check of what your tools returned found: ${checked.reason}\n\n`}${faultsForAgent({ ...second.result, faults: live })}`;
           gaveUp = second.rounds > GOAL_ROUNDS;

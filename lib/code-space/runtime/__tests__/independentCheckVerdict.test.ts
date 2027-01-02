@@ -200,10 +200,19 @@ describe('a goal and its independent check', () => {
     expect(calls).toBe(4);
     expect(sent.filter((words) => words.includes('call of P1'))).toHaveLength(3);
     expect(goal).toMatchObject({ status: 'waiting' });
-    expect(goal?.note).toMatch(/^Needs a look: Still said to be wrong after 3 attempts/);
+    expect(goal?.note).toMatch(/^Needs a look: Still said to be wrong after the agent looked at it again/);
     expect(goal?.note).toContain('P1 is off.');
     // A message of the person's starts the count again.
     expect(goal?.complaints).toBeUndefined();
+  });
+
+  it('sends one that rests on a sentence of a document back once', async () => {
+    const fromDocument = { ...point('P1'), passage: 'The id is kept for an hour.' };
+    const { goal, calls, sent } = await drive(() => state({ status: 'failed', points: [fromDocument], held: [], faults: [{ ...fault('P1'), point: fromDocument }] }), [fromDocument]);
+    expect(calls).toBe(2);
+    expect(sent.filter((words) => words.includes('call of P1'))).toHaveLength(1);
+    expect(goal).toMatchObject({ status: 'waiting' });
+    expect(goal?.note).toContain('P1 is off.');
   });
 
   it('goes on with the other complaints, without the one that was sent three times', async () => {
