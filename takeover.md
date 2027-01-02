@@ -1,6 +1,6 @@
 # Takeover: next steps for the coding agent
 
-_1 January 2027. Background, rules and decisions are in [handoff.md](handoff.md). Read its section 2 (standing rules) before you touch anything._
+_2 January 2027, evening. Background, rules and decisions are in [handoff.md](handoff.md). Read its section 2 (standing rules) before you touch anything._
 
 ## First ten minutes
 
@@ -13,9 +13,9 @@ lsof -nP -iTCP:3230 -sTCP:LISTEN
 CI is started by hand, once for each large batch, to save the free GitHub quota (the user's decision):
 `gh workflow run CI --repo Codoptic/Codoptic --ref main`
 
-## Harness round (31 December and 1 January): live
+## Harness round (31 December and 1 January): released
 
-**Live since the afternoon of 1 January 2027:** port 3230 runs the build of `ce43d416`. GitHub CI passed on `589a734f`, which differs from it only in three test files. WhatsApp reconnected, and every main page was opened in a browser. The phone screens were not tried from a real phone.
+**Live from the afternoon of 1 January to the evening of 2 January 2027:** port 3230 ran the build of `ce43d416`. GitHub CI passed on `589a734f`, which differs from it only in three test files. WhatsApp reconnected, and every main page was opened in a browser. The phone screens were not tried from a real phone.
 
 **What changed:** the main agent sees which checks a helper really ran; Tic's "sent" is compared with what it did; a doubtful goal goes back once and then ends as "needs your look"; only a clear pass counts in reviews and best-of; small, tested edits skip the second check; one step sends at most 12 requests in an outage; temporary folders do not ask.
 
@@ -33,9 +33,25 @@ CI is started by hand, once for each large batch, to save the free GitHub quota 
 
 **Learnt:** run the Linux tests on an overloaded machine before spending a GitHub run. Eleven timing faults in tests showed only there.
 
-## Round six (1 January): being built
+## Round six (1 and 2 January): live
 
-Scope, plan and checks: `research_notes/Codoptic round six gaps/PLAN.md` (not committed). Each part has its own worktree in `~/Downloads/codoptic-tk/w1-…` to `w12-…`. Nothing is merged. The second wave starts after the first is merged.
+**Live since the evening of 2 January 2027:** port 3230 runs the build of `928992ef`. GitHub CI passed on `0f358e25`. The one commit after it was not run on GitHub, but every CI step passed in the Linux repeat on this Mac. WhatsApp reconnected, and every main page was opened in a browser at three sizes. Scope, plan and checks, not committed: `research_notes/Codoptic round six gaps/` (`PLAN.md`, `JOINING.md`).
+
+**What changed:** long goals check whether they are done or stuck and keep their progress through a restart; commits take only the files of that conversation; Tic tells about missed briefs and can start at login; waiting for CI, a deploy or a helper; comparing prompts, agents and skills; the improve-by-number loop; helpers as a team; more terminal commands; Google, Microsoft 365, about 30 more apps and app cards; Codesign by hand, a private link, Word and SVG export; film editing.
+
+**Measured on NVIDIA's free model, the live build before against this one**
+
+| Test | Before | After | Reading |
+| --- | --- | --- | --- |
+| 16 comparison tasks, three runs each | 46 of 48 | 43 of 48 | The misses were on two tasks, both level when repeated |
+| A factual question, 24 more runs each | 14 | 14 | Level |
+| "Add caching.", 16 more runs each: asked first | 5 | 5 | Level, and poor in both |
+| Median time for a task | 33.5 s | 34.5 s | Level |
+| `writer-system`, four-hour run, build `21d8d7cd` | 138 of 199 (best) | 88 of 199 | One run. Most failures had one cause: a module exported as `{ app }` instead of the app. Changed by hand, that copy scored 114 |
+
+**Not proven yet:** signing in to a real Google or Microsoft account or any of the new apps; clips longer than the model makes in one go; one helper waiting for a file another is writing; Codoptic as the agent inside a real outside editor.
+
+**Learnt:** a comparison copy must be checked by its files, not by its git label: one was an older version, and two comparisons had to be repeated.
 
 ## Round 5 (30 and 31 December): released
 
@@ -74,11 +90,11 @@ Went live on 31 December 2026 with the build of `92bd5872`.
 ## B. Open work
 1. `fretboard-guards` averages about 82 of 122 on one fixed model; the target is 116 within 45 minutes. Two ideas were measured, three runs each (a note to write tests first, a note to send edits together). Neither was shown to help, so neither was merged.
 2. Repeat the comparison tasks for the other agents (`scripts/agent-bench/external.ts`). They have one run each, which cannot separate agents one task apart.
-3. "Add caching." is edited without asking, although the prompt says to ask. OpenCode on the same model asked.
+3. "Add caching." is mostly edited without asking, although the prompt says to ask. Found on 2 January: every first question was turned back once, and the model then dropped it. A fix is on the local branch `r6-ask-short` and is being measured.
 4. A fix that said to touch nothing else still got a test file.
 5. Codoptic was slower than OpenCode on the same free model. Its own overhead is now lower; the two have not been compared again. `feature-json-format` and `plan-then-build` got slower.
 6. Talk mode: most noise no longer becomes words, but knocks, typing and music can still come back as "Thank you."
-7. A fourth long run on the live build, with an outage and a restart.
+7. A long run on the live build, with an outage and a restart (`writer-system`).
 8. Compaction still writes a no-match search as failed. Cosmetic.
 9. Documents: a flyer's place is small and easy to miss; slides with little to say are more than half empty; a report asked for four pages from two facts comes to two.
 10. Costudio: a clip waiting for set-up is lost when the page reloads; the movement does not always follow the words.

@@ -1,8 +1,8 @@
 # Handoff: Codoptic session record
 
-_Updated: 1 January 2027, afternoon (UTC+11). Covers 28 December to 1 January. Next actions are in [takeover.md](takeover.md)._
+_Updated: 2 January 2027, evening (UTC+11). Covers 28 December to 2 January. Next actions are in [takeover.md](takeover.md)._
 
-**Start here:** CI on `main` passes for `589a734f`, and the build of `ce43d416` (the same app code) is live on port 3230. The long goal from 28 December (below) is **not complete**. Read `takeover.md` and continue from its first item.
+**Start here:** round six is live on port 3230 (the build of `928992ef`). CI on `main` passes for `0f358e25`, one commit earlier. The long goal from 28 December (below) is **not complete**. Read `takeover.md` and continue from its first item.
 
 ## 1. Goal and scope
 
