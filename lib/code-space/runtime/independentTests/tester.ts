@@ -265,6 +265,26 @@ async function unsureOf(input: Ask, about: { request: string; interfaces: string
   return answers.find((answer) => answer && !answer.known && answer.written && squeeze(about.probe).includes(squeeze(answer.written)))?.written ?? null;
 }
 
+const SAYS_TOOL: ToolSpec = {
+  name: 'what_it_says',
+  description: 'What the complaint says about the test.',
+  inputSchema: { type: 'object', properties: { words: { type: 'string', description: 'The words that decide it, copied.' }, says: { type: 'string', enum: ['blames_test', 'blames_code'] } }, required: ['words', 'says'] },
+};
+const SAYS_SYSTEM = `A reviewer tested one demand on some software and wrote down a complaint. Read only the complaint, and say what it says itself about the test. You are not asked whether the software is right.
+- blames_test: the complaint says, in any words, that the code did the right thing for this input, that the test used an input the demand is not about, or that what the test expected is not what the document says.
+- blames_code: it says the code gave something other than what is demanded, and does not say any of the above.
+Copy the words that decide it. Call what_it_says once.`;
+
+/**
+ * Whether a complaint says itself that the test was wrong and not the code. Live (2 January 2027): "evaluateWriting correctly runs the
+ * normal pipeline. The point requires a task ... which this test does not provide" was held against the code for over an hour, and the
+ * agent, which had seen that it was right, went on changing it. Two answers have to agree, since a true fault is lost otherwise.
+ */
+export async function blamesItsTest(asked: Ask, point: Point, why: string): Promise<boolean> {
+  const answers = await Promise.all([0, 1].map(() => ask(asked, SAYS_SYSTEM, `The demand:\n${point.requirement}\n\nThe complaint:\n${why}`, SAYS_TOOL, (row) => (row.says === 'blames_test' || row.says === 'blames_code' ? { test: row.says === 'blames_test' } : null))));
+  return answers.every((answer) => answer?.test === true);
+}
+
 const KEPT_TOOL: ToolSpec = {
   name: 'kept_between_runs',
   description: 'Whether what one run of the program makes has to be there for the next run.',
@@ -1066,6 +1086,7 @@ export async function testIndependently(input: TesterInput): Promise<Independent
       if (previous.held.includes(point.id)) held.push(point.id);
       const fault = previous.faults.find((item) => item.point.id === point.id);
       if (!fault) return;
+      if (await blamesItsTest(within, point, fault.why)) return void delete probes[point.id];
       const seen = { request, interfaces, point, probe, shown };
       const still = input.answer ? await survives(within, seen, { verdict: 'wrong', evidence: fault.evidence, why: fault.why }, input.answer) : { holds: true };
       // Two readers found this fault. The author's own words alone do not clear it: someone who has not read them must no longer see it.
@@ -1153,12 +1174,18 @@ export async function testIndependently(input: TesterInput): Promise<Independent
     elsewhere?.catch(() => undefined);
     // A demand from a document or a comment is settled by its words, which the checks below go by.
     const fromRequest = !point.passage && Boolean(point.asked) && saidIn(request, point.asked!);
-    const [second, third, chosen] = await Promise.all([
+    const [second, third, ofItsTest, chosen] = await Promise.all([
       readResult(within, what),
       readResult(within, what),
+      blamesItsTest(within, point, reading.why),
       fromRequest ? leftOpen(within, { request, point, probe, shown, why: reading.why }) : false,
     ]);
-    if (chosen) return void delete probes[point.id];
+    if (chosen || ofItsTest) {
+      notNeeded.abort();
+      // It takes its probe off the disk before the folder is left.
+      await elsewhere?.catch(() => undefined);
+      return void delete probes[point.id];
+    }
     const others = [second?.verdict, second?.verdict === 'wrong' ? undefined : third?.verdict];
     // A point from a document rests on one sentence of it, and a miscounted or wrongly built input reads as a fault: 8 of 9 faults
     // found in a rebuild that was right gave the very same output on the original. A real one shows with another input too.
