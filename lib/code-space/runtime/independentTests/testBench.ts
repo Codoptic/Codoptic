@@ -536,5 +536,7 @@ export function usesProject(code: string): boolean {
   ].map((found) => ({ names: found[1]!, from: found[2]! })).filter((item) => !own.test(item.from));
   // Loaded in some other way: nothing is known about it.
   if (!imports.length) return [...code.matchAll(/(?:import|require)\s*\(\s*['"`]([^'"`]+)|^\s*import\s+([\w.]+)/gm)].some((found) => !own.test(found[1] ?? found[2] ?? ''));
-  return imports.some(({ names }) => names.replace(/\btype\b/g, '').split(/[\s,{}()*]+|\bas\b/).some((name) => /^[A-Za-z_$][\w$]*$/.test(name) && (code.match(new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$')}(?![\\w$])`, 'g')) ?? []).length > 1));
+  // A name in the title of the test or in a comment calls nothing: one probe wrote down what it expected and showed that (2 January 2027).
+  const called = code.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '').replace(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"/g, "''");
+  return imports.some(({ names }) => names.replace(/\btype\b/g, '').split(/[\s,{}()*]+|\bas\b/).some((name) => /^[A-Za-z_$][\w$]*$/.test(name) && (called.match(new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$')}(?![\\w$])`, 'g')) ?? []).length > 1));
 }

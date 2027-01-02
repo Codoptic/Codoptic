@@ -7,6 +7,7 @@ describe('usesProject', () => {
   it('turns back a probe that shows its own input, or loads something and never uses it', () => {
     expect(usesProject(`${SHOW}it('p', async () => { await show(() => ({ text: 'a' })); });`)).toBe(false);
     expect(usesProject(`${SHOW}import { findIssue } from '@/lib/guards';\nit('p', async () => { await show(() => ({ result: 'placeholder' })); });`)).toBe(false);
+    expect(usesProject(`${SHOW}const { scaleFor } = require('../services/scale');\nit('scaleFor gives the most', async () => {\n  // scaleFor('a')\n  await show(() => ({ result: { max: 9 } }));\n});`)).toBe(false);
     expect(usesProject('from codoptic_show import show\nimport pytest\nshow(lambda: 1)')).toBe(false);
   });
 

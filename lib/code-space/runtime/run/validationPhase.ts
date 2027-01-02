@@ -445,7 +445,9 @@ export async function runValidationPhase(
   const skippedCheck = documentationOnly || noRun || ctx.independent?.mark === markOf(ctx) ? null : skipIndependentCheck(ctx, ctx, markOf(ctx));
   if (skippedCheck) await emitRuntime('review.completed', { critic: 'independent-tests', skipped: true, reason: `Skipped: ${skippedCheck}.` });
   let independent = documentationOnly || noRun || skippedCheck ? null : await independentRound(ctx, { session: loopOptions.session, prompt, validation: validationCommands, signal, ...(foundBeside && followUp ? { answer: followUp.summary } : {}) });
-  for (let round = foundBeside && followUp ? 1 : 0; round < RUN_ROUNDS && independent?.result.status === 'failed' && !goalChecked && !signal?.aborted; round += 1) {
+  // What was not written at all is asked for once on top: the rounds are for what is wrong in what is there.
+  const rounds = RUN_ROUNDS + (independent?.result.lacking ? 1 : 0);
+  for (let round = foundBeside && followUp ? 1 : 0; round < rounds && independent?.result.status === 'failed' && !goalChecked && !signal?.aborted; round += 1) {
     corrections += 1;
     const fixed = await loop.continueWith(faultsForAgent(independent.result), ctx, loopOptions);
     if (fixed.summary.trim()) summary = fixed.summary;

@@ -284,12 +284,21 @@ export async function reasonSaysStillFails(session: ProviderSession, input: { se
   return asked.value?.yes ?? false;
 }
 
+/** A point of the independent check that it could not settle, with where it comes from. */
+export interface OpenPoint {
+  point: string;
+  /** The words it was taken from. */
+  words?: string;
+  /** Those words stand in a document the request says to follow. */
+  ofDocument?: boolean;
+}
+
 const POINT_ASKED_TOOL: ToolSpec = {
   name: 'point_asked',
   description: 'Whether the user asked for this.',
   inputSchema: { type: 'object', properties: { user_asked_for_it: { type: 'boolean' } }, required: ['user_asked_for_it'] },
 };
-const POINT_ASKED_INSTRUCTIONS = `A user asked for a change. Somebody else now wants one more thing to be true of the result. Say whether the user asked for it. If the user would be surprised to be told their request included it, the answer is false. Call point_asked once.`;
+const POINT_ASKED_INSTRUCTIONS = `A user asked for work. Somebody else read the request and wrote down one thing that must be true of the result, with the words of the request they took it from. Say whether the user asked for it. It is true when those words, read in the whole request, already say it or cannot be met without it. It is false when it adds something the request leaves open: another input, option, order, value or feature. If the user would be surprised to be told their request included it, the answer is false. Call point_asked once.`;
 
 /**
  * The unsettled points the request asks for, each asked about on its own. An invented demand sent back to the agent broke working
@@ -297,14 +306,21 @@ const POINT_ASKED_INSTRUCTIONS = `A user asked for a change. Somebody else now w
  * 2026). The free model, given all nine points at once, kept them all, or a different lot each time; asked one by one it dropped the
  * invented ones every time. A point no model could be asked about is dropped too, and the caller says so in the goal's record: a
  * point that is not known to be asked for is never sent back (Q3.6, A11 G8).
+ *
+ * One quoted from a document the request says to follow is asked for, so nobody is asked about it. Nine of those were dropped as "not
+ * asked for" in a rebuild from SPEC.md, and the goal ended as met with 90 of 199 hidden tests passing (2 January 2027). The others are
+ * shown with the words they were taken from: without them, 5 of 20 real demands were dropped, and with them none, nor was any of 24
+ * invented ones kept.
  */
-export async function askedPoints(session: ProviderSession, input: { condition: string; request: string; points: string[] }, signal?: AbortSignal): Promise<string[]> {
-  const request = [`The user's request, all of it:\n${clip(input.condition, REQUEST_CHARS)}`, requestBlock(input, 'What the user wrote:')].filter(Boolean).join('\n\n');
-  const kept = await Promise.all(input.points.map(async (point) => {
-    const { value } = await askModels(session, signal, POINT_ASKED_INSTRUCTIONS, `${request}\n\nThe thing wanted:\n${point}`, POINT_ASKED_TOOL, (row) => (typeof row?.user_asked_for_it === 'boolean' ? { asked: row.user_asked_for_it } : null));
+export async function askedPoints(session: ProviderSession, input: { condition: string; request: string; points: OpenPoint[] }, signal?: AbortSignal): Promise<string[]> {
+  const own = input.request.trim();
+  const request = own && own !== input.condition ? `What the user wrote:\n${clip(own, REQUEST_CHARS)}\n\nThe user also said it is finished when:\n${clip(input.condition, REQUEST_CHARS)}` : `What the user wrote:\n${clip(input.condition, REQUEST_CHARS)}`;
+  const kept = await Promise.all(input.points.map(async ({ point, words, ofDocument }) => {
+    if (ofDocument) return true;
+    const { value } = await askModels(session, signal, POINT_ASKED_INSTRUCTIONS, `${request}${words ? `\n\nThe words it was taken from:\n${words}` : ''}\n\nThe thing:\n${point}`, POINT_ASKED_TOOL, (row) => (typeof row?.user_asked_for_it === 'boolean' ? { asked: row.user_asked_for_it } : null));
     return value?.asked ?? false;
   }));
-  return input.points.filter((_point, index) => kept[index]);
+  return input.points.filter((_point, index) => kept[index]).map(({ point }) => point);
 }
 
 const POINT_SHOWN_TOOL: ToolSpec = {

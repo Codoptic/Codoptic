@@ -74,7 +74,24 @@ const letters = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/g
 /** The section that describes one name: how it is called and what goes where. */
 export function definitionOf(documents: NamedDocument[], name: string): string | undefined {
   const heading = new RegExp(`^#{1,6} .*(?<![\\w$])${escaped(name)}(?![\\w$])`);
-  return documents.flatMap((item) => item.text.split(/\n(?=#{1,6} )/)).find((section) => heading.test(section))?.trim().slice(0, PASSAGE_CHARS);
+  const headed = documents.flatMap((item) => item.text.split(/\n(?=#{1,6} )/)).find((section) => heading.test(section))?.trim().slice(0, PASSAGE_CHARS);
+  return headed ?? documents.map((item) => introducedIn(item.text, name)).find(Boolean);
+}
+
+/**
+ * The list item or table row that introduces a name ("- `readSize(text)`: trims and lower-cases. Anything else becomes `medium`."),
+ * with what is indented under it. Without it a reader had one sentence from elsewhere in the document, and right code was called wrong four
+ * times and then broken to please it (2 January 2027).
+ */
+function introducedIn(text: string, name: string): string | undefined {
+  const lines = text.split('\n');
+  const starts = new RegExp(`^\\s*(?:[-*+]\\s+|\\d+[.)]\\s+|\\|\\s*)(?:\\*\\*)?\`(?:(?:export|default|async|function|def|func|const)\\s+)*${escaped(name)}(?![\\w$])`);
+  const at = lines.findIndex((line) => starts.test(line));
+  if (at < 0) return undefined;
+  const depth = /^\s*/.exec(lines[at]!)![0].length;
+  let to = at + 1;
+  while (to < lines.length && lines[to]!.trim() && /^\s*/.exec(lines[to]!)![0].length > depth) to += 1;
+  return lines.slice(at, to).join('\n').trim().slice(0, PASSAGE_CHARS);
 }
 
 /** The most sections one point is given: it is about one call, or a few. */

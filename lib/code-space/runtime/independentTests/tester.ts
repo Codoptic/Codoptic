@@ -9,6 +9,7 @@ import { PROGRAMS_MARK } from './programs';
 import { soonest } from './soonest';
 import { counted, timed, type CheckClock } from './checkClock';
 import { mended, misuseIn, findBench, probeFile, runProbe, showImport, usesProject, withBench, type TestBench } from './testBench';
+import { ownWording, standsIn } from './standIns';
 
 /**
  * Checks a change against what the person asked for, by someone who has seen neither the code nor its author's tests.
@@ -55,6 +56,8 @@ export interface IndependentResult {
   unread?: number;
   /** The documents the request leaves its demands to, by path. Settled once. */
   documents?: string[];
+  /** Functions the document says must be there, and are not (described.ts). Nothing was called in such a round. */
+  lacking?: string[];
 }
 
 const MAX_POINTS = 24;
@@ -988,9 +991,10 @@ export async function testIndependently(input: TesterInput): Promise<Independent
   const unread = listed?.unread ?? (agreed === previous?.points ? previous?.unread : 0) ?? 0;
   const follow = shown?.follow ?? listed!.follow;
   const followed = listed?.followed ?? [];
-  const documents = agreed ? previous?.documents : followed.map((item) => item.path);
   let whole: Promise<NamedDocument[]> | undefined;
   const wholeDocuments = () => (whole ??= followed.length ? Promise.resolve(followed) : documentsFor(input));
+  // Points agreed before the work began come without the documents they were read from, so those are settled here, once.
+  const documents = (agreed ? previous?.documents : undefined) ?? (await wholeDocuments()).map((item) => item.path);
   const points = agreed ?? listed!.points;
   const calls = listed?.calls ?? await knownCalls({ ...input, names: (await namesOffered(root, input.changed)).split(' '), documents: await wholeDocuments() });
   const interfaces = [shown?.interfaces ?? listed!.interfaces, calls].filter(Boolean).join('\n\n');
@@ -1131,6 +1135,8 @@ export async function testIndependently(input: TesterInput): Promise<Independent
     // Right work was sent back for not remembering between two runs what it was asked to hold in memory (5 of 6 false complaints, 2 January 2027).
     if (acrossRuns(probe) && !(await (kept ??= keptBetweenRuns(within, request)))) return void delete probes[point.id];
     if (!sound) return void delete probes[point.id];
+    // Left open rather than called wrong: the one who did the work is asked to show it, and not told to change it.
+    if (documents?.length && point.passage && !saidIn(request, point.asked ?? '') && (standsIn(probe).length || ownWording(probe, `${request}\n${(await wholeDocuments()).map((item) => item.text).join('\n')}`).length)) return void delete probes[point.id];
     if (reading.kind && reading.kind !== 'other') kinds.set(point.id, reading.kind);
     // Read again by someone who does not know the first reading, and a third time when the two differ. Asked instead to refute the
     // complaint, a model found an excuse for 7 of 12 true ones; read afresh, 12 of 16 true ones and none of 16 false ones were called wrong.

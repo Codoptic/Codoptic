@@ -151,13 +151,21 @@ describe('a sentence that only asks for a reply', () => {
 
 describe('which unsettled points the request asks for', () => {
   const session = { id: 'openai', model: 'test', apiKey: '' } as never;
-  const input = { condition: 'Fix one input.', request: '', points: ['the input parses', 'bare digits are minutes'] };
+  const input = { condition: 'Fix one input.', request: '', points: [{ point: 'the input parses' }, { point: 'bare digits are minutes', words: 'Fix one input' }] };
 
   it('asks about each point on its own and drops those the user did not ask for', async () => {
     mocked.mockReset();
     mocked.mockImplementation(async (...args: unknown[]) => ({ text: '', stopReason: 'tool_use', toolCalls: [{ id: 't', name: 'point_asked', input: { user_asked_for_it: !JSON.stringify(args[1]).includes('bare digits') } }] }));
     expect(await askedPoints(session, input)).toEqual(['the input parses']);
     expect(mocked).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows the words a point was taken from, and asks nothing about one a followed document says', async () => {
+    mocked.mockReset();
+    mocked.mockResolvedValue({ text: '', stopReason: 'tool_use', toolCalls: [{ id: 't', name: 'point_asked', input: { user_asked_for_it: false } }] });
+    expect(await askedPoints(session, { ...input, points: [...input.points, { point: 'GET / returns 503', words: 'GET / returns 503 with the text', ofDocument: true }] })).toEqual(['GET / returns 503']);
+    expect(mocked).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(mocked.mock.calls[1]![1])).toContain('taken from:\\nFix one input');
   });
 
   it('drops every point when no model gives an answer, since none can be shown to be asked for', async () => {

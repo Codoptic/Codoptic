@@ -11,7 +11,7 @@ import { MID_CHECK_EVERY_MIN, startMidRunWatch, type LookAtRun, type MidRunWatch
 import { commandRunning } from './commandBusy';
 import { checkNote, memoryNote, nextStuck, offerAgentNote, stuckNote, type StuckState } from './runNotes';
 import { removeStaleCopies } from '../mission/checkCopy';
-import { checkVerdict, faultsForAgent, GOAL_ROUNDS, independentRound, independentSummary } from '../independentTests/round';
+import { checkVerdict, faultsForAgent, GOAL_ROUNDS, independentRound, independentSummary, openPoint } from '../independentTests/round';
 import { doubtfulFinish, failureSignature } from '../goalFinish';
 import { noChecksAsked } from '../independentTests/skipRule';
 import { takeFinishRequest } from '../finishRequest';
@@ -546,7 +546,8 @@ export async function driveToGoal(input: {
       }
       // No list was agreed at the start (the model could not be reached then), so the first one made is kept: a list made anew at
       // each check, or after a restart, holds the same work to something else every time.
-      const made = second?.result.points;
+      // A round that found functions missing listed nothing to call.
+      const made = second?.result.lacking ? undefined : second?.result.points;
       if (!agreed && made?.length) {
         ctx.agreedPoints = made;
         await updateGoal(goal.sessionId, (current) => { if (current.runId === ctx.runId) current.points ??= made; });
@@ -597,7 +598,7 @@ export async function driveToGoal(input: {
         const list = checklist ?? checked.checklist ?? [goal.condition];
         // Only a point the request asks for can send the agent back: the check writes some of its own.
         const unlisted = outcome.open.filter((point) => !list.includes(point) && !notAsked.has(point));
-        const unshown = unlisted.length ? await askedPoints(input.session, { condition: goal.condition, request: input.prompt, points: unlisted }, signal) : [];
+        const unshown = unlisted.length ? await askedPoints(input.session, { condition: goal.condition, request: input.prompt, points: unlisted.map((point) => openPoint(point, second!.result, input.prompt)) }, signal) : [];
         if (signal?.aborted) return { ...result, stopReason: 'aborted' };
         for (const point of unlisted) if (!unshown.includes(point)) notAsked.add(point);
         // Asked to show a point, the agent has to run something: the judge's word on the same output settles nothing.

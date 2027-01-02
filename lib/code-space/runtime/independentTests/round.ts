@@ -6,8 +6,9 @@ import type { TerminalCommand } from '../terminalPolicy';
 import type { CodeAgentContext } from '../toolExecutor';
 import { asBefore } from '../validationBaseline';
 import { onlyCommentsChanged } from '../verificationPolicy';
-import { faultReport, testIndependently, type IndependentResult } from './tester';
+import { faultReport, saidIn, testIndependently, type IndependentResult } from './tester';
 import { CheckClock } from './checkClock';
+import { lackingFor, lackingForAgent, lackingResult } from './described';
 
 /** One round of the independent check inside a run: whether it applies, what it is asked, and what is said about it. */
 
@@ -25,6 +26,8 @@ export interface IndependentState {
   /** The changed files as they were when it ran: the same files are not checked twice. */
   mark: string;
   rounds: number;
+  /** The last round that called the code, when this one only found that some of it is not there: its points and probes are used again. */
+  called?: IndependentResult;
 }
 
 type Ctx = Pick<CodeAgentContext, 'root' | 'ledger' | 'emit' | 'emitRuntime' | 'runId' | 'autonomy' | 'personSaid' | 'independent' | 'agreedPoints' | 'checkAhead'>;
@@ -91,8 +94,9 @@ export async function independentRound(ctx: Ctx, input: { session?: ProviderSess
   const deadline = over.signal;
   let clock = setTimeout(() => over.abort(), ROUND_LIMIT_MS + WIND_UP_MS);
   let result: IndependentResult;
+  const called = ctx.independent?.result.lacking ? ctx.independent.called : ctx.independent?.result;
   try {
-    result = await (input.test ?? testIndependently)({
+    const asked: Parameters<typeof testIndependently>[0] = {
       session,
       clock: timing,
       root: ctx.root,
@@ -105,7 +109,7 @@ export async function independentRound(ctx: Ctx, input: { session?: ProviderSess
       timeUp,
       points: ctx.agreedPoints,
       prepared: (names) => ctx.checkAhead?.take(names) ?? Promise.resolve(null),
-      previous: ctx.independent?.result.points.length ? ctx.independent.result : undefined,
+      previous: called?.points.length ? called : undefined,
       answer: input.answer,
       asBefore: async (work) => {
         if (input.readers) {
@@ -121,7 +125,10 @@ export async function independentRound(ctx: Ctx, input: { session?: ProviderSess
         const entry = ctx.ledger.get(file);
         return entry && (entry.existedBefore ? entry.beforeContent : null);
       },
-    });
+    };
+    // What is not there at all is said first: it takes no probe, and the list of what to call is made from what is there.
+    const found = await lackingFor(asked);
+    result = found ? lackingResult(found) : await (input.test ?? testIndependently)(asked);
   } catch (error) {
     if (signal?.aborted) return null;
     const why = deadline.aborted ? `It was not done after ${(ROUND_LIMIT_MS + WIND_UP_MS) / 60_000} minutes.` : error instanceof Error ? error.message : String(error);
@@ -132,7 +139,10 @@ export async function independentRound(ctx: Ctx, input: { session?: ProviderSess
   // Code in a language the check did not call is named beside the result of what it did call (a mixed change, or no runner at all).
   const unchecked = uncheckedBeside(result, changed, Array.from(ctx.ledger, ([file, entry]) => (entry.deleted ? '' : file)).filter(Boolean));
   if (unchecked) result = { ...result, note: unchecked };
-  ctx.independent = { result, mark, rounds: (ctx.independent?.rounds ?? 0) + 1 };
+  // Writing what was missing is progress, not a dispute: a round that found less missing than the last does not count towards giving up.
+  const missed = ctx.independent?.result.lacking?.length;
+  const spared = result.lacking ? missed === undefined || result.lacking.length < missed : false;
+  ctx.independent = { result, mark, rounds: (ctx.independent?.rounds ?? 0) + (spared ? 0 : 1), ...(result.lacking && called ? { called } : {}) };
   const settled = result.status === 'passed' || result.status === 'failed';
   await ctx.emitRuntime('review.completed', { critic: 'independent-tests', summary: independentSummary(result), success: result.status !== 'unavailable', verdict: result.status === 'failed' ? 'concerns' : settled ? 'pass' : 'unknown', transcript: false, timing: timing.report() });
   await status(independentSummary(result), settled ? 'success' : 'warning');
@@ -177,6 +187,13 @@ export function checkVerdict(state: IndependentState | null, agreed: number, aut
   }
 }
 
+/** An open point with the words it was taken from, and whether a document the request follows says them rather than the request itself. */
+export function openPoint(requirement: string, result: IndependentResult, request: string): { point: string; words?: string; ofDocument?: boolean } {
+  const point = result.points.find((item) => item.requirement === requirement);
+  if (!point?.asked) return { point: requirement };
+  return { point: requirement, words: point.asked, ofDocument: Boolean(result.documents?.length && point.passage && !saidIn(request, point.asked)) };
+}
+
 const unreadWords = (parts: number) => `${parts} part${parts === 1 ? '' : 's'} of the document it follows ${parts === 1 ? 'was' : 'were'} not read in time`;
 
 export function independentSummary(result: IndependentResult): string {
@@ -184,11 +201,13 @@ export function independentSummary(result: IndependentResult): string {
   if (result.status === 'no_runner') return result.note?.startsWith('not checked') ? result.note : 'Nothing here can run the independent check: no test runner';
   const named = result.note?.startsWith('not checked') ? `; ${result.note}` : '';
   if (result.status === 'unavailable') return (result.points.length ? `Independent check: too little could be checked (${result.held.length} of ${result.points.length})` : result.note?.startsWith('not checked') ? result.note : 'The independent check could not run') + (result.points.length ? named : '');
+  if (result.lacking) return `Independent check: ${result.lacking.length} function${result.lacking.length === 1 ? '' : 's'} the document describes ${result.lacking.length === 1 ? 'is' : 'are'} not there`;
   const open = `${result.open.length ? `, ${result.open.length} not settled` : ''}${result.unread ? `, ${unreadWords(result.unread)}` : ''}`;
   return (result.faults.length ? `Independent check: ${result.faults.length} of ${result.points.length} points are wrong${open}` : `Independent check: ${result.held.length} of ${result.points.length} points hold${open}`) + named;
 }
 
 export function faultsForAgent(result: IndependentResult): string {
+  if (result.lacking) return lackingForAgent(result);
   return `Someone who has not seen your code or your tests worked out what the request demands, called your code, and found this:\n\n${faultReport(result)}\n\nFor each: call the code the same way and look. The request, and any document it says to follow, decide and not this finding: where their words say what the code already does, leave it. If the finding holds, fix the cause in the code, also where the same mistake shows for other inputs, and correct any test of yours that expects the wrong result. Never change a test only to make it pass. If a finding is about code the request does not mention, or is mistaken, leave the code as it is and say why in your final summary: that is weighed. Then finish with attempt_completion. The same calls are made again.`;
 }
 

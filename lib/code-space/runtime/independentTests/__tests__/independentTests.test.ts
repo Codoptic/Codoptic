@@ -340,6 +340,9 @@ describe('the independent check, with node:test', () => {
     expect(result).toMatchObject({ status: 'passed', documents: ['SPEC.md'], points: [{ id: 'P1', requirement: 'It stops at 99.', passage: '# double\nThe result is never above ninety nine.' }] });
     // Whoever reads the result is given the document's own words for that point.
     expect(seen.some((item) => item.tool === 'read_result' && item.content.includes('word for word:\n# double'))).toBe(true);
+    // A goal's points are agreed before the work and come without their documents: they are settled then, and kept for the next round.
+    const agreed = await testIndependently({ session: { id: 'x', model: 'm' } as never, root, request: 'Rebuild it from SPEC.md.', changed: ['double.mjs'], written: new Set(['double.mjs']), projectFiles: ['double.mjs', 'SPEC.md', 'package.json'], terminal, points: result.points });
+    expect(agreed.documents).toEqual(['SPEC.md']);
     // Named, but not to be followed: its sentences are nobody's demand.
     const lists = seen.filter((item) => item.tool === 'points_to_check').length;
     expect(lists).toBeGreaterThanOrEqual(2);
