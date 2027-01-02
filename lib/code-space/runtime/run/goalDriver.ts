@@ -87,6 +87,11 @@ export function rateLimited(reason: string): boolean {
   return /\b429\b|too many requests|rate limit|\b503\b/i.test(reason) && !isPermanentQuota({ message: reason });
 }
 
+/**
+ * How often one complaint of the independent check goes back to the agent. The long run of 2 January 2027 spent its last fifty minutes on
+ * three that were wrong; a true one that is still there after this many attempts needs the person as well.
+ */
+const COMPLAINT_TURNS = 3;
 /** The same other failure in a row (a request the provider refuses, a fault in this code) before the goal stops and waits for the person. */
 const MAX_OTHER_FAILURES = 3;
 /** Any other failures in a row, however different. */
@@ -448,6 +453,8 @@ export async function driveToGoal(input: {
   let lastSig = goal.stall?.sig ?? '';
   // Doubtful finishes sent back so far: one return, then the goal waits for a look (Q3.5).
   let doubts = goal.doubts ?? 0;
+  // Complaints of the independent check that went back, by point. One that is still there after COMPLAINT_TURNS is left for the person.
+  let complaints = goal.complaints ?? {};
   // What the person asked for, for quoting when a finish is doubtful.
   const askedText = `${goal.condition}\n${input.prompt}`;
   // Kept from the first check: the judge derives the checklist once per goal and reuses it (goalJudge.ts).
@@ -589,9 +596,26 @@ export async function driveToGoal(input: {
         }
       }
       if (outcome.kind === 'faults' && second) {
-        sendBack = `${checked.met ? '' : `The goal is not met yet. A separate check of what your tools returned found: ${checked.reason}\n\n`}${faultsForAgent(second.result)}`;
-        gaveUp = second.rounds > GOAL_ROUNDS;
-        checked = { ...checked, met: false, reason: `${checked.met ? '' : `${checked.reason}\n`}${independentSummary(second.result)}. ${second.result.faults.map((fault) => fault.why).join(' ')}`.slice(0, 3_000) };
+        const { faults, lacking } = second.result;
+        const worn = lacking ? [] : faults.filter((fault) => (complaints[fault.point.id] ?? 0) >= COMPLAINT_TURNS);
+        const live = faults.filter((fault) => !worn.includes(fault));
+        // Only what is still complained about keeps its count: a point that held in between is a new complaint.
+        complaints = Object.fromEntries(faults.map((fault) => [fault.point.id, Math.min((complaints[fault.point.id] ?? 0) + 1, COMPLAINT_TURNS)]));
+        const disputed = worn.length ? `Still said to be wrong after ${COMPLAINT_TURNS} attempts, so either the check is mistaken or the agent cannot fix it: ${worn.map((fault) => `${fault.point.requirement} (${fault.why})`).join('; ')}` : '';
+        if (live.length || lacking) {
+          sendBack = `${checked.met ? '' : `The goal is not met yet. A separate check of what your tools returned found: ${checked.reason}\n\n`}${faultsForAgent({ ...second.result, faults: live })}`;
+          gaveUp = second.rounds > GOAL_ROUNDS;
+          checked = { ...checked, met: false, reason: `${checked.met ? '' : `${checked.reason}\n`}${independentSummary(second.result)}. ${[...live, ...worn].map((fault) => fault.why).join(' ')}`.slice(0, 3_000) };
+        } else if (checked.met) {
+          // Nothing else is left: the person decides, and a later message starts the count again.
+          needsLook = disputed.slice(0, 1_500);
+          complaints = {};
+          checked = { ...checked, met: false, reason: `${independentSummary(second.result)}. ${disputed}`.slice(0, 3_000) };
+        } else {
+          // The agent works on what the judge misses, and hears no more of these.
+          sendBack = `The goal is not met yet, so the run goes on. The condition: ${goal.condition}\n\nA separate check of what your tools returned found: ${checked.reason}\n\nDo what is missing, run what proves it, then call attempt_completion again.`;
+          checked = { ...checked, reason: `${checked.reason}\n${disputed}`.slice(0, 3_000) };
+        }
       } else if (outcome.kind === 'unsettled') {
         needsLook = `The independent check could not settle, twice: ${outcome.reason}`.slice(0, 1_000);
         checked = { ...checked, met: false, reason: `${checked.reason}\n${needsLook}` };
@@ -677,6 +701,7 @@ export async function driveToGoal(input: {
       if (checked.met) current.status = 'met';
       current.stall = stuck ? { mark, idle: 0, rests: rests + 1, giveUps, sig } : { mark, idle, rests, giveUps, sig };
       current.doubts = doubts || undefined;
+      current.complaints = Object.keys(complaints).length ? complaints : undefined;
       current.note = stuck && !needsLook ? (resting ? `It is not getting further, so it rests ${restMin} minutes and then tries another way.` : 'It is not getting further, so it tries another way.') : checked.met && excused ? excused : undefined;
       current.wait = resting ? { from: Date.now(), until: Date.now() + restMin * (input.waitUnitMs ?? 60_000) } : undefined;
     });

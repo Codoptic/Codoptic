@@ -112,7 +112,7 @@ const request = (content: string): AgentRuntimeRequest => ({
   apiKey: 'sk-test-secret-value', openTabs: [], toolBudget: 10, autonomy: 'full_access_local', attachments: [],
 } as AgentRuntimeRequest);
 
-async function drive(check: (call: number) => IndependentState | null, agreed: Point[] | undefined) {
+async function drive(check: (call: number) => IndependentState | null, agreed: Point[] | undefined, judge: (call: number) => { met: boolean; reason: string } = () => ({ met: true, reason: 'tests pass' })) {
   const { driveToGoal } = await import('../run/goalDriver');
   const created = await createGoal({ condition: 'every demand holds', maxMs: 60_000, root, request: request('x') });
   await updateGoal(created.sessionId, (record) => {
@@ -122,22 +122,24 @@ async function drive(check: (call: number) => IndependentState | null, agreed: P
   const ok = { completed: true, success: true, summary: 'All tests pass.', stopReason: 'completed' as const };
   const ctx = { runId: 'r', ledger: new Map([['src/a.ts', { afterContent: 'x' }]]), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined), agreedPoints: agreed };
   let calls = 0;
+  let judged = 0;
+  const sent: string[] = [];
   await driveToGoal({
     goal,
-    loop: { run: async () => ok, continueWith: vi.fn(async () => ok), exportThread: () => [], startAfresh: () => undefined, failingTests: () => '' } as never,
+    loop: { run: async () => ok, continueWith: vi.fn(async (words: string) => { sent.push(words); return ok; }), exportThread: () => [], startAfresh: () => undefined, failingTests: () => '' } as never,
     ctx: ctx as never,
     options: {} as never,
     session: {} as never,
     prompt: 'x',
     newBudget: () => ({}) as never,
-    judge: async () => ({ met: true, reason: 'tests pass' }),
+    judge: async () => judge((judged += 1)),
     independent: (async () => {
       calls += 1;
       return check(calls);
     }) as never,
     waitUnitMs: 1,
   });
-  return { goal: await loadGoal('s-verdict'), calls };
+  return { goal: await loadGoal('s-verdict'), calls, sent };
 }
 
 describe('a goal and its independent check', () => {
@@ -188,6 +190,41 @@ describe('a goal and its independent check', () => {
   it('is met when a retry settles the check and every point holds', async () => {
     const { goal, calls } = await drive((call) => (call === 1 ? state({ status: 'unavailable', points: [point('P1')], held: [], open: ['P1'] }) : state({ points: [point('P1')], held: ['P1'], open: [] })), [point('P1')]);
     expect(calls).toBe(2);
+    expect(goal).toMatchObject({ status: 'met' });
+  });
+
+  const fault = (id: string) => ({ point: point(id), probe: `call of ${id}`, shown: 's', evidence: 'e', why: `${id} is off.` });
+
+  it('sends one complaint back three times, then leaves it for the person and does not count as met', async () => {
+    const { goal, calls, sent } = await drive(() => state({ status: 'failed', points: [point('P1')], held: [], faults: [fault('P1')] }), [point('P1')]);
+    expect(calls).toBe(4);
+    expect(sent.filter((words) => words.includes('call of P1'))).toHaveLength(3);
+    expect(goal).toMatchObject({ status: 'waiting' });
+    expect(goal?.note).toMatch(/^Needs a look: Still said to be wrong after 3 attempts/);
+    expect(goal?.note).toContain('P1 is off.');
+    // A message of the person's starts the count again.
+    expect(goal?.complaints).toBeUndefined();
+  });
+
+  it('goes on with the other complaints, without the one that was sent three times', async () => {
+    const { goal, sent } = await drive((call) => (call < 4 ? state({ status: 'failed', held: [], faults: [fault('P1')] }) : call === 4 ? state({ status: 'failed', held: [], faults: [fault('P1'), fault('P2')] }) : state({})), [point('P1'), point('P2')]);
+    expect(sent[3]).toContain('call of P2');
+    expect(sent[3]).not.toContain('call of P1');
+    expect(goal).toMatchObject({ status: 'met' });
+  });
+
+  it('counts afresh for a point that held in between', async () => {
+    const wrong = () => state({ status: 'failed', held: [], faults: [fault('P1')] });
+    const other = () => state({ status: 'failed', held: ['P1'], faults: [fault('P2')] });
+    const { sent, goal } = await drive((call) => (call === 3 ? other() : call < 6 ? wrong() : state({})), [point('P1'), point('P2')]);
+    expect(sent.filter((words) => words.includes('call of P1'))).toHaveLength(4);
+    expect(goal).toMatchObject({ status: 'met' });
+  });
+
+  it('works on what the judge misses when only such a complaint is left', async () => {
+    const { goal, sent } = await drive((call) => (call < 5 ? state({ status: 'failed', points: [point('P1')], held: [], faults: [fault('P1')] }) : state({ points: [point('P1')], held: ['P1'] })), [point('P1')], (call) => (call === 4 ? { met: false, reason: 'the README is missing' } : { met: true, reason: 'tests pass' }));
+    expect(sent[3]).toContain('the README is missing');
+    expect(sent[3]).not.toContain('P1 is off');
     expect(goal).toMatchObject({ status: 'met' });
   });
 
