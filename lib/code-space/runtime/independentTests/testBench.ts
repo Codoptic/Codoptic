@@ -51,9 +51,15 @@ const SHOWN_CHARS = 200_000;
 
 const inside = (home: string, file: string) => !home || file.startsWith(`${home}/`);
 
+/**
+ * Folders of what tests read, not of tests. A built page copied into tests/fixtures/<name>/assets was taken for the project's tests: the probes
+ * were written there, four folders down, and 25 of 51 could not load the code they were to call (3 January 2027).
+ */
+const MATERIAL = /(?:^|\/)(?:__)?(?:fixtures?|testdata|test-data|mocks?|snapshots?|cassettes)(?:__)?\//i;
+
 export async function findBench(root: string, input: { projectFiles: string[]; changed: string[]; written: ReadonlySet<string>; validation?: TerminalCommand[] }): Promise<TestBench | null> {
   const { projectFiles, changed, written } = input;
-  const older = projectFiles.filter((file) => isTestPath(file) && !written.has(file) && !file.startsWith('.agent/'));
+  const older = projectFiles.filter((file) => isTestPath(file) && !written.has(file) && !file.startsWith('.agent/') && !MATERIAL.test(file));
   const source = changed.filter((file) => !isTestPath(file));
   const near = (files: string[]) => [...files].sort((a, b) => shared(b, source[0] ?? '') - shared(a, source[0] ?? '') || a.length - b.length);
   const sampleOf = async (files: string[]) => {
