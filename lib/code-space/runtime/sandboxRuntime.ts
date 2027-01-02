@@ -147,6 +147,11 @@ export interface ProfileInput {
    * changing the work it reviews. Temporary folders and tool caches stay writable.
    */
   readOnlyProject?: boolean;
+  /**
+   * With no network: a folder whose sockets may still be used, so a command can start a server and call it (independentTests/ports.ts).
+   * Nothing that listens elsewhere on this computer, such as a database, can be reached through it. Linux has a loopback of its own there.
+   */
+  sockets?: string;
 }
 
 /**
@@ -216,7 +221,8 @@ export function buildSeatbeltProfile(input: ProfileInput): string {
   const stateDirs = input.stateDirs ?? configuredStateDirs();
   if (input.minimal) return ['(version 1)', '(allow default)', ...(input.network ? [] : ['(deny network*)']), ...stateDenials(home, stateFiles, input.root, stateDirs)].join('');
   const writable = writableFolders(input.root, home, input.tmp ?? [os.tmpdir(), '/tmp', '/private/tmp', '/var/folders', '/private/var/folders'], existsSync);
-  const rules = ['(version 1)', '(allow default)', ...(input.network ? [] : ['(deny network*)']), '(deny file-write*)'];
+  const sockets = input.sockets && !input.network ? spellings(input.sockets).flatMap((dir) => [`(allow network-bind network-inbound (local unix-socket (subpath "${quoted(dir)}")))`, `(allow network-outbound (remote unix-socket (subpath "${quoted(dir)}")))`]) : [];
+  const rules = ['(version 1)', '(allow default)', ...(input.network ? [] : ['(deny network*)']), ...sockets, '(deny file-write*)'];
   for (const dir of writable) rules.push(`(allow file-write* (subpath "${quoted(dir)}"))`);
   for (const bin of TOOL_BIN_DENY) {
     for (const item of spellings(path.join(home, bin))) rules.push(`(deny file-write* (subpath "${quoted(item)}"))`);
@@ -271,7 +277,7 @@ export function wrapSandboxedCommand(
   command: string,
   args: string[],
   root: string,
-  options: { disabled?: boolean; protectProject?: boolean; readOnlyProject?: boolean; offline?: boolean } = {},
+  options: { disabled?: boolean; protectProject?: boolean; readOnlyProject?: boolean; offline?: boolean; sockets?: string } = {},
 ): { command: string; args: string[] } {
   const status = sandboxStatus();
   const caches = () => makeNeededCaches(os.homedir(), root, [command, ...args].join(' '));
@@ -290,7 +296,7 @@ export function wrapSandboxedCommand(
   // `disabled` is an approved escalation. It leaves the sandbox's confinement but keeps Codoptic's own state denials (X-02).
   const extra = { minimal: options.disabled === true, protectProject: options.protectProject ?? true };
   if (process.platform === 'linux') return linuxInvocation(command, args, root, network, extra);
-  return sandboxInvocation(command, args, root, network, extra);
+  return sandboxInvocation(command, args, root, network, { ...extra, ...(options.sockets ? { sockets: options.sockets } : {}) });
 }
 
 /**
@@ -351,7 +357,7 @@ export function sandboxInvocation(
   args: string[],
   root: string,
   network: boolean,
-  extra: { home?: string; protectProject?: boolean; minimal?: boolean; readOnlyProject?: boolean } = {},
+  extra: { home?: string; protectProject?: boolean; minimal?: boolean; readOnlyProject?: boolean; sockets?: string } = {},
 ): { command: string; args: string[] } {
   const profile = buildSeatbeltProfile({ root, network, ...extra });
   // With the project's steering files protected, every command gets the empty template: a repository it makes inside the project

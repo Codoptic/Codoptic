@@ -7,6 +7,7 @@ import { isTestPath } from '../completionEvidence';
 import type { TerminalCommand } from '../terminalPolicy';
 import { TerminalRunner } from '../terminalRunner';
 import { hasTool } from '../validationRunner';
+import { PORTS_SCRIPT, socketFolder } from './ports';
 
 /**
  * Runs a probe the way the project runs its own tests, so its settings, aliases and TypeScript work. A probe builds one input, calls
@@ -214,7 +215,7 @@ export const showImport = (bench: TestBench) => (bench.kind === 'go' ? '' : benc
 // Every call shown is kept, under the call as it was written. Only the last one was: a probe of 6.74 and 6.76 left "7", which was
 // read as the answer for 6.74, and a rebuild that was right was sent back for it (28 Dec 2026).
 // JSON leaves a function out, so a probe that showed the exports of a module gave {} and they were called missing (2 January 2027).
-const SHOW_SCRIPT = `import { constants, cpSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+const SHOW_SCRIPT = `${PORTS_SCRIPT}import { constants, cpSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import * as path from 'node:path';
 const text = (value) => typeof value === 'string' ? value : value instanceof Uint8Array ? 'bytes: ' + Array.from(value).join(' ') : JSON.stringify(value, (_key, item) => item instanceof Map ? { map: [...item] } : item instanceof Set ? { set: [...item] } : typeof item === 'bigint' ? String(item) + 'n' : typeof item === 'number' && !Number.isFinite(item) ? String(item) : item === undefined ? 'undefined' : typeof item === 'function' ? '[function ' + (item.name || 'without a name') + ']' : item, 1) ?? String(value);
@@ -439,6 +440,7 @@ async function runFileProbe(root: string, bench: TestBench, id: string, code: st
   await mkdir(path.dirname(shownAt), { recursive: true });
   // Its real path: a program that asks whether it was started itself compares the two.
   const away = await mkdtemp(path.join(await realpath(tmpdir()), 'codoptic-program-'));
+  const sockets = bench.kind === 'pytest' ? null : await socketFolder();
   const local = path.posix.relative(bench.home || '.', file);
   const commands: Record<BenchKind, { command: string; args: string[] }> = {
     vitest: { command: 'npx', args: ['--no-install', 'vitest', 'run', local] },
@@ -450,13 +452,14 @@ async function runFileProbe(root: string, bench: TestBench, id: string, code: st
   try {
     await writeFile(full, code);
     const { command, args } = commands[bench.kind];
-    const ran = await terminal.run({ kind: 'test', command: 'env', args: [`CODOPTIC_SHOW_FILE=${shownAt}`, `CODOPTIC_PROGRAM_ROOT=${await realpath(root)}`, `CODOPTIC_PROGRAM_COPY=${path.join(away, 'project')}`, command, ...args], cwd: path.join(root, bench.home), timeoutMs: TEST_LIMIT_MS, reason: 'Independent check of the request' } as TerminalCommand, root, signal, { sandbox: true, offline: true });
+    const ran = await terminal.run({ kind: 'test', command: 'env', args: [`CODOPTIC_SHOW_FILE=${shownAt}`, `CODOPTIC_PROGRAM_ROOT=${await realpath(root)}`, `CODOPTIC_PROGRAM_COPY=${path.join(away, 'project')}`, ...(sockets ? [`CODOPTIC_SOCKETS=${sockets}`] : []), command, ...args], cwd: path.join(root, bench.home), timeoutMs: TEST_LIMIT_MS, reason: 'Independent check of the request' } as TerminalCommand, root, signal, { sandbox: true, offline: true, ...(sockets ? { sockets } : {}) });
     const shown = await readFile(shownAt, 'utf8').then((text) => text.slice(0, SHOWN_CHARS), () => null);
     return { shown, output: ran.output.slice(-3_000) };
   } finally {
     await rm(full, { force: true });
     await rm(shownAt, { force: true });
     await rm(away, { recursive: true, force: true });
+    if (sockets) await rm(sockets, { recursive: true, force: true });
   }
 }
 

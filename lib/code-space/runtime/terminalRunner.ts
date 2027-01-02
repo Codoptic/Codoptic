@@ -130,7 +130,7 @@ function groupCpuSeconds(pid: number | undefined): Promise<number | undefined> {
 }
 
 export class TerminalRunner {
-  async run(command: TerminalCommand, root: string, signal?: AbortSignal, options: { allowRisky?: boolean; sandbox?: boolean; protectProject?: boolean; readOnlyProject?: boolean; offline?: boolean; tempDir?: string; extraDirs?: readonly string[] } = {}): Promise<TerminalRunResult> {
+  async run(command: TerminalCommand, root: string, signal?: AbortSignal, options: { allowRisky?: boolean; sandbox?: boolean; protectProject?: boolean; readOnlyProject?: boolean; offline?: boolean; sockets?: string; tempDir?: string; extraDirs?: readonly string[] } = {}): Promise<TerminalRunResult> {
     return this.runStreaming(command, root, undefined, signal, options);
   }
 
@@ -145,6 +145,8 @@ export class TerminalRunner {
       protectProject?: boolean;
       readOnlyProject?: boolean;
       offline?: boolean;
+      /** With `offline`: a folder whose sockets may be used (ProfileInput.sockets). */
+      sockets?: string;
       tempDir?: string;
       extraDirs?: readonly string[];
       onSpawn?: (pid: number) => void;
@@ -252,7 +254,7 @@ export class TerminalRunner {
       const isGit = path.basename(command.command).replace(/\.exe$/i, '') === 'git';
       const args = isGit ? hardenGitArgs(command.args) : command.args;
       // `sandbox: false` is an approved escalation: this one command runs outside the sandbox.
-      const sandboxed = wrapSandboxedCommand(command.command, args, root, { disabled: options.sandbox === false, protectProject: options.protectProject, readOnlyProject: options.readOnlyProject, offline: options.offline });
+      const sandboxed = wrapSandboxedCommand(command.command, args, root, { disabled: options.sandbox === false, protectProject: options.protectProject, readOnlyProject: options.readOnlyProject, offline: options.offline, sockets: options.sockets });
       const child = spawn(sandboxed.command, sandboxed.args, {
         cwd,
         // The run's own temp folder is where this command's tools put temporary files (QA pass 3 X7).
